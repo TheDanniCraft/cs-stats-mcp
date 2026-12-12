@@ -68,8 +68,8 @@ function match(id: string, finished_at: string, map_name: string, scores: [numbe
  *   results: win 13-11, loss 7-13, win 13-3 → 2 wins, 1 loss
  */
 export const MATCHES: Match[] = [
-  match("g1", "2026-01-01T20:00:00.000Z", "de_mirage", [13, 11], { total_kills: 24, total_deaths: 16, total_damage: 2400, total_hs_kills: 12, dpr: 100, kd_ratio: 1.5, leetify_rating: 0.05, multi3k: 2 }),
-  match("g2", "2026-01-02T20:00:00.000Z", "de_inferno", [7, 13], { total_kills: 12, total_deaths: 16, total_damage: 1600, total_hs_kills: 6, dpr: 80, kd_ratio: 0.75, leetify_rating: -0.03 }),
+  match("g1", "2026-01-01T20:00:00.000Z", "de_mirage", [13, 11], { total_kills: 24, total_deaths: 16, total_damage: 2400, total_hs_kills: 12, dpr: 100, kd_ratio: 1.5, leetify_rating: 0.05, multi3k: 2, trade_kill_opportunities: 4, trade_kills_succeed: 2 }),
+  match("g2", "2026-01-02T20:00:00.000Z", "de_inferno", [7, 13], { total_kills: 12, total_deaths: 16, total_damage: 1600, total_hs_kills: 6, dpr: 80, kd_ratio: 0.75, leetify_rating: -0.03, trade_kill_opportunities: 4, trade_kills_succeed: 1 }),
   match("g3", "2026-01-03T20:00:00.000Z", "de_mirage", [13, 3], { total_kills: 16, total_deaths: 8, total_damage: 1600, total_hs_kills: 8, dpr: 100, kd_ratio: 2, leetify_rating: 0.06, multi4k: 1 }, "faceit"),
 ];
 

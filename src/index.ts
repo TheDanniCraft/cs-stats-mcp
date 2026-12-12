@@ -7,16 +7,18 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { loadConfig, type Config } from "./config.js";
 import { LeetifyClient } from "./leetify.js";
+import { InternalClient } from "./internal.js";
 import { registerTools } from "./tools.js";
 import { UNITS_GUIDE } from "./units.js";
 
-const VERSION = "0.1.0";
+const VERSION: string = createRequire(import.meta.url)("../package.json").version;
 
 function instructions(config: Config): string {
   const who = config.defaultPlayer
@@ -26,8 +28,19 @@ function instructions(config: Config): string {
 Players are identified by Steam64 ID (17 digits starting with 7656119), Leetify user ID, Steam/Leetify profile URL or Steam custom URL name. ${who}
 Prefer the small tools (get_adr, get_kd, get_headshot_rate, get_win_rate, get_leetify_rating, get_ranks, get_ratings, get_stats_summary, get_map_stats, get_last_match) for focused questions; use get_match_history / get_match with full=true only when detailed per-player data is needed.
 Per-match data covers the player's last 100 matches.
+${unofficialNote(config)}
 Leetify's developer guidelines apply to how you present results: credit the data with "Data Provided by Leetify", include the "View on Leetify" link that comes with each result, keep Leetify's metric names and scales (e.g. Aim 72 is a 0-100 score, not "72%"), and don't present your own re-calculations as Leetify's numbers.
 ${UNITS_GUIDE}`;
+}
+
+function unofficialNote(config: Config): string {
+  if (!config.unofficial) {
+    return "Some tools are listed as turned off (best ranks of all time, skill breakdown with crosshair placement, extended match details, clutches, opening duels, highlights, all-time teammates, filtered stats…). They use undocumented internal Leetify endpoints and only work if the server operator sets LEETIFY_UNOFFICIAL=true. When the user asks for such data, tell them that, and that these endpoints are outside Leetify's official API.";
+  }
+  const login = config.sessionToken
+    ? " The login tools (get_filtered_stats, get_focus_areas, search_players, get_account_match_history) read the data of the Leetify account the server is logged in with, whoever asks."
+    : " The login tools (filtered stats, focus areas, player search) are off: they also need LEETIFY_SESSION_TOKEN.";
+  return `Unofficial tools are on: they use Leetify's undocumented internal API and may break when Leetify changes it; if one fails, fall back to the official tools.${login}`;
 }
 
 /** @param clientKey the Leetify key the client sent when opening its session; it takes precedence over the server's. */
@@ -43,6 +56,9 @@ function buildServer(config: Config, clientKey?: string): McpServer {
     keySource: clientKey ? "client" : "server",
     defaultPlayer: config.defaultPlayer,
     allowOtherPlayers: config.allowOtherPlayers,
+    internal: config.unofficial
+      ? new InternalClient({ baseUrl: config.internalBaseUrl, timeoutMs: config.timeoutMs, cacheTtlMs: config.cacheTtlMs, sessionToken: config.sessionToken })
+      : undefined,
   });
   return server;
 }
@@ -162,7 +178,8 @@ function runHttp(config: Config) {
 function describe(config: Config): string {
   const key = config.apiKey ? "Leetify key from config (clients may send their own)" : "clients bring their own Leetify key";
   const me = config.defaultPlayer ? `"me" = ${config.defaultPlayer}` : '"me" set per session via set_context';
-  return `${key}; ${me}`;
+  const extra = config.unofficial ? `; unofficial tools on${config.sessionToken ? " (with login)" : ""}` : "";
+  return `${key}; ${me}${extra}`;
 }
 
 // ── HTTP helpers ─────────────────────────────────────────────────────────────

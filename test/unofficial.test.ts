@@ -1,0 +1,270 @@
+/** Tools on Leetify's internal API (unofficial) and the breakdown tools, against local fakes. */
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { LeetifyClient } from "../src/leetify.js";
+import { InternalClient } from "../src/internal.js";
+import { registerTools } from "../src/tools.js";
+import { startFakeApi, type FakeApi } from "./fake-api.js";
+import { startFakeInternal, TOKEN, type FakeInternal } from "./fake-internal.js";
+import { ME, OTHER } from "./fixtures.js";
+
+let api: FakeApi;
+let internal: FakeInternal;
+before(async () => {
+  api = await startFakeApi();
+  internal = await startFakeInternal();
+});
+after(async () => {
+  await api.close();
+  await internal.close();
+});
+
+async function connect(mode: "off" | "on" | "login") {
+  const server = new McpServer({ name: "test", version: "0" });
+  registerTools(server, {
+    client: new LeetifyClient({ apiKey: "test-key", baseUrl: api.url, timeoutMs: 5000, cacheTtlMs: 0 }),
+    keySource: "server",
+    defaultPlayer: ME,
+    allowOtherPlayers: true,
+    internal:
+      mode === "off"
+        ? undefined
+        : new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0, sessionToken: mode === "login" ? TOKEN : undefined }),
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(b);
+  return client;
+}
+
+type Result = { content: { type: string; text: string }[]; isError?: boolean };
+async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
+  const r = (await client.callTool({ name, arguments: args })) as Result;
+  if (r.isError) throw new Error(r.content[0].text);
+  return JSON.parse(r.content[0].text);
+}
+async function callError(client: Client, name: string, args: Record<string, unknown> = {}) {
+  const r = (await client.callTool({ name, arguments: args })) as Result;
+  assert.equal(r.isError, true, `${name} should fail`);
+  return r.content[0].text;
+}
+
+const NO_LOGIN = ["get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard"];
+const LOGIN = ["get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history"];
+
+describe("turned off", () => {
+  test("the tools are listed, marked as off, and explain how to turn them on", async () => {
+    const c = await connect("off");
+    const tools = (await c.listTools()).tools;
+    for (const name of [...NO_LOGIN, ...LOGIN]) {
+      const t = tools.find((x) => x.name === name);
+      assert.ok(t, `${name} is listed`);
+      assert.match(t.description ?? "", /Turned off on this server/);
+    }
+    assert.match(await callError(c, "get_skill_breakdown"), /LEETIFY_UNOFFICIAL=true.*Terms of Service/s);
+    assert.match(await callError(c, "get_focus_areas"), /LEETIFY_SESSION_TOKEN/);
+    assert.equal(internal.requests.length, 0);
+  });
+
+  test("validate_api_key reports both as off", async () => {
+    const data = await call(await connect("off"), "validate_api_key");
+    assert.match(data.unofficial_tools, /^off/);
+    assert.match(data.login_tools, /^off/);
+  });
+
+  test("get_ranks stays on the public API", async () => {
+    const data = await call(await connect("off"), "get_ranks");
+    assert.equal(data.rank.wingman, 14);
+    assert.equal(data.best_all_time, undefined);
+  });
+});
+
+describe("unofficial, no login", () => {
+  test("login tools stay off and no token is sent", async () => {
+    const c = await connect("on");
+    assert.match(await callError(c, "get_filtered_stats"), /LEETIFY_SESSION_TOKEN/);
+    await call(c, "get_skill_breakdown");
+    assert.ok(internal.requests.every((r) => !r.authorization));
+  });
+
+  test("get_skill_breakdown passes the summary through", async () => {
+    const data = await call(await connect("on"), "get_skill_breakdown");
+    assert.deepEqual(data.aim_skills, [{ avg: "9.15°", title: "Crosshair Placement", value: "12.34°", zScore: -1 }]);
+    assert.equal(data.rating_details.utilityQuality, 23.3);
+    assert.equal(data.faceit_nickname, "tester");
+  });
+
+  test("get_ranks adds the best ranks and takes FACEIT level and Elo together from the summary", async () => {
+    const data = await call(await connect("on"), "get_ranks");
+    assert.equal(data.rank.wingman, 14); // the number from the last match wins over a label
+    assert.equal(data.rank.faceit_level, "FACEIT Level 4");
+    assert.equal(data.rank.faceit_elo, 945);
+    assert.equal(data.rank.competitive_latest, "Gold Nova 3");
+    assert.deepEqual(data.best_all_time, { premier: 18817, faceit: "FACEIT Level 5", competitive: "Master Guardian 1", wingman: "Legendary Eagle" });
+  });
+
+  test("get_ratings adds utility quality and quantity", async () => {
+    const data = await call(await connect("on"), "get_ratings");
+    assert.equal(data.utility_details.utilityQuantity, 48.2);
+  });
+
+  test("get_rank_history adds the rank change from one batch request", async () => {
+    const before = internal.requests.length;
+    const data = await call(await connect("on"), "get_rank_history", { mode: "premier" });
+    assert.equal(data.history[0].rank_change, 120);
+    const batch = internal.requests.slice(before).filter((r) => r.path === "/api/games/list-by-ids");
+    assert.equal(batch.length, 1);
+    assert.deepEqual(JSON.parse(batch[0].body!), { gameIds: ["g3", "w2", "w1"], steam64Id: ME });
+  });
+
+  test("get_match_details: forecasts, parties, ranks, platforms", async () => {
+    const data = await call(await connect("on"), "get_match_details", { game_id: "g1", include_rounds: true });
+    assert.equal(data.forecasts[0].winProbability, 40);
+    assert.deepEqual(data.parties, [[{ steam64Id: ME, name: "Test Player" }, { steam64Id: "76561190000000003", name: "Other Player" }]]);
+    const me = data.players.find((p: { steam64Id: string }) => p.steam64Id === ME);
+    assert.deepEqual(me.rank, { rank: 13214, oldRank: 12860, rankType: 11, rankChanged: true });
+    assert.equal(me.kast, 0.7);
+    assert.equal(me.party, 0);
+    assert.deepEqual(me.platform_stats, { esplay: { esplayElo: 1500 } });
+    assert.deepEqual(data.players.map((p: { initialTeamNumber: number }) => p.initialTeamNumber), [2, 2, 3]);
+    assert.equal(data.rounds.length, 1);
+  });
+
+  test("get_match_details with full=true is the raw object", async () => {
+    const data = await call(await connect("on"), "get_match_details", { game_id: "g1", full: true });
+    assert.equal(data.playerStats.length, 3);
+  });
+
+  test("get_match_clutches: names, sorted by round, filtered by player", async () => {
+    const c = await connect("on");
+    const all = await call(c, "get_match_clutches", { game_id: "g1" });
+    assert.deepEqual(all.map((x: { roundNumber: number }) => x.roundNumber), [3, 5]);
+    assert.equal(all[0].name, "Test Player");
+    const mine = await call(c, "get_match_clutches", { game_id: "g1", player: ME });
+    assert.equal(mine.length, 1);
+  });
+
+  test("get_match_opening_duels: sorted by round, filtered by player", async () => {
+    const c = await connect("on");
+    assert.deepEqual((await call(c, "get_match_opening_duels", { game_id: "g1" })).map((d: { round: number }) => d.round), [1, 2]);
+    assert.equal((await call(c, "get_match_opening_duels", { game_id: "g1", player: "76561190000000003" })).length, 1);
+  });
+
+  test("get_rating_trend", async () => {
+    const data = await call(await connect("on"), "get_rating_trend", { matches: 2 });
+    assert.equal(data.per_match.length, 2);
+    assert.equal(data.computed.avg_hltv_rating, 1.05);
+    assert.match(data.computed.note, /Computed by this server/);
+  });
+
+  test("get_highlights and get_all_time_teammates", async () => {
+    const c = await connect("on");
+    assert.equal((await call(c, "get_highlights")).highlights[0].description, "ACE on Mirage");
+    const t = await call(c, "get_all_time_teammates", { limit: 2 });
+    assert.equal(t.teammates_total, 3);
+    assert.deepEqual(t.teammates.map((x: { matchesPlayedTogether: number }) => x.matchesPlayedTogether), [50, 20]);
+  });
+
+  test("get_premier_leaderboard", async () => {
+    const c = await connect("on");
+    const before = internal.requests.length;
+    assert.equal((await call(c, "get_premier_leaderboard", { region: "3", page: 2 })).rows[0].name, "Top");
+    assert.equal(internal.requests[before].path, "/api/valve/calculated-premier-leaderboard?season=3&page=2&region=3&isCeleb=false");
+    assert.equal((await call(c, "get_premier_leaderboard", { source: "leetify" })).rows[0].name, "Top Leetify");
+  });
+
+  test("a Leetify error comes back as a tool error", async () => {
+    assert.match(await callError(await connect("on"), "get_match_details", { game_id: "nope" }), /Not found on Leetify/);
+  });
+});
+
+describe("unofficial, with login", () => {
+  test("validate_api_key reports both as on", async () => {
+    const data = await call(await connect("login"), "validate_api_key");
+    assert.match(data.unofficial_tools, /^on/);
+    assert.match(data.login_tools, /^on/);
+  });
+
+  test("get_filtered_stats sends the app's filters and the token, never the account's email", async () => {
+    const c = await connect("login");
+    const before = internal.requests.length;
+    const data = await call(c, "get_filtered_stats", { side: "ct", economy: "full_buy", data_sources: ["faceit"], maps: ["mirage"], played_with: [OTHER] });
+    const req = internal.requests.slice(before).find((r) => r.path.startsWith("/api/general-data"))!;
+    assert.equal(req.path, `/api/general-data?side=3&roundEconomyType=5&dataSources=faceit&maps=de_mirage&friends=${OTHER}`);
+    assert.equal(req.authorization, `Bearer ${TOKEN}`);
+    assert.deepEqual(data.account, { steam64_id: ME, name: "Test Player" });
+    assert.equal(data.current.winRate, 60);
+    assert.equal(data.current.games, undefined);
+    assert.ok(!JSON.stringify(data).includes("secret@"));
+  });
+
+  test("get_round_situations and get_map_overview", async () => {
+    const c = await connect("login");
+    const s = await call(c, "get_round_situations", { side: "t" });
+    assert.equal(s.clutches.currentPeriod.overall.numberOfClutches, 51);
+    assert.equal(s.man_advantage._5v4.roundsWon, 7);
+    assert.equal(s.opening_rating.openingRating, -0.0144);
+    const m = await call(c, "get_map_overview");
+    assert.deepEqual(m.maps.map((x: { mapName: string }) => x.mapName), ["de_mirage", "de_nuke"]);
+  });
+
+  test("get_club uses the first club and keeps only real ranks", async () => {
+    const data = await call(await connect("login"), "get_club");
+    assert.equal(data.club.name, "Test Club");
+    assert.deepEqual(data.members[0].ranks, [{ type: "premier", skillLevel: 13214 }]);
+    assert.deepEqual(data.week.players.map((p: { steam64Id: string }) => p.steam64Id), [OTHER, ME]);
+    assert.equal(data.map_stats.filters, undefined);
+  });
+
+  test("get_focus_areas, search_players, get_account_match_history", async () => {
+    const c = await connect("login");
+    assert.deepEqual((await call(c, "get_focus_areas")).focus_areas.map((a: { focusAreaId: string }) => a.focusAreaId), ["b", "a"]);
+    const before = internal.requests.length;
+    assert.equal((await call(c, "search_players", { query: "found" }))[0].steam64Id, OTHER);
+    assert.deepEqual(JSON.parse(internal.requests[before].body!), { query: "found" });
+    const h = await call(c, "get_account_match_history");
+    assert.equal(h[0].hltvRating, 1.2);
+    assert.equal(h[0].collectibleAchievements, undefined);
+  });
+
+  test("an expired token gets a clear message", async () => {
+    const server = new McpServer({ name: "test", version: "0" });
+    registerTools(server, {
+      client: new LeetifyClient({ apiKey: "test-key", baseUrl: api.url, timeoutMs: 5000, cacheTtlMs: 0 }),
+      keySource: "server",
+      defaultPlayer: ME,
+      allowOtherPlayers: true,
+      internal: new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0, sessionToken: "expired" }),
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const c = new Client({ name: "test", version: "0" });
+    await c.connect(b);
+    assert.match(await callError(c, "get_focus_areas"), /session token.*expired or is invalid/);
+  });
+});
+
+describe("breakdown tools (official API)", () => {
+  test("get_trade_stats: totals, ratios from totals, Leetify's per-match values", async () => {
+    const data = await call(await connect("off"), "get_trade_stats");
+    assert.equal(data.computed.total_trade_kill_opportunities, 8);
+    assert.equal(data.computed.total_trade_kills_succeed, 3);
+    assert.equal(data.computed.trade_kills_success_percentage, 0.375);
+    assert.deepEqual(data.per_match.map((m: { trade_kills_succeed: number | null }) => m.trade_kills_succeed), [null, 1, 2]);
+  });
+
+  test("get_aim_stats and get_utility_stats include the lifetime values", async () => {
+    const c = await connect("off");
+    assert.deepEqual((await call(c, "get_aim_stats")).lifetime, { accuracy_head: 11.94, reaction_time_ms: 554, preaim: 9.1 });
+    assert.equal((await call(c, "get_utility_stats")).per_match.length, 3);
+  });
+
+  test("get_opening_duel_stats", async () => {
+    const data = await call(await connect("off"), "get_opening_duel_stats");
+    assert.equal(data.opening_rating, -0.014);
+  });
+});

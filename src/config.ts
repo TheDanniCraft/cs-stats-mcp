@@ -29,6 +29,11 @@ export interface Config {
   transport: "stdio" | "http";
   host: string;
   port: number;
+  /** Turns on the tools that use Leetify's undocumented internal web API (LEETIFY_UNOFFICIAL). */
+  unofficial: boolean;
+  /** Token of a logged-in leetify.com session, for the login tools (LEETIFY_SESSION_TOKEN). */
+  sessionToken?: string;
+  internalBaseUrl: string;
   /** Token required by the HTTP endpoint (Bearer header or ?token=). Strongly recommended when the server holds a key. */
   authToken?: string;
 }
@@ -82,6 +87,12 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     throw new Error("LEETIFY_ALLOW_OTHER_PLAYERS=false needs LEETIFY_STEAM64_ID: otherwise no player could be looked up.");
   }
 
+  const unofficial = bool("LEETIFY_UNOFFICIAL", false);
+  const sessionToken = str("LEETIFY_SESSION_TOKEN")?.replace(/^Bearer\s+/i, "");
+  if (sessionToken && !unofficial) {
+    throw new Error("LEETIFY_SESSION_TOKEN only works together with LEETIFY_UNOFFICIAL=true (it is used by the tools on Leetify's internal API).");
+  }
+
   return {
     apiKey,
     defaultPlayer,
@@ -93,5 +104,8 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     host: str("HOST") ?? "127.0.0.1",
     port: int("PORT", 3000),
     authToken: str("MCP_AUTH_TOKEN"),
+    unofficial,
+    sessionToken,
+    internalBaseUrl: (str("LEETIFY_INTERNAL_BASE_URL") ?? "https://api.cs-prod.leetify.com").replace(/\/+$/, ""),
   };
 }

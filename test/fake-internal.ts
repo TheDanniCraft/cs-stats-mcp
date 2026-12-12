@@ -1,0 +1,136 @@
+/**
+ * A local stand-in for Leetify's internal web API (api.cs-prod.leetify.com/api).
+ * Synthetic data in the shapes the real endpoints return.
+ */
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { ME, OTHER } from "./fixtures.js";
+
+export const TOKEN = "test-session-token";
+export const CLUB = "00000000-0000-4000-8000-00000000c1b0";
+const GAME = "g1";
+
+export interface FakeInternal {
+  url: string;
+  requests: { method: string; path: string; authorization?: string; body?: string }[];
+  close(): Promise<void>;
+}
+
+const rank = (label: string) => ({ imageUrl: "https://example.invalid/r.svg", label });
+
+const summary = {
+  isBannedFaceit: false,
+  ranks: [
+    { dataSource: "Premier", latestEloFormatted: null, latest: 13214, max: 18817 },
+    { dataSource: "FACEIT", latestEloFormatted: "945", latest: rank("FACEIT Level 4"), max: rank("FACEIT Level 5") },
+    { dataSource: "Competitive", latest: rank("Gold Nova 3"), max: rank("Master Guardian 1") },
+    { dataSource: "Wingman", latestEloFormatted: null, latest: rank("Distinguished Master Guardian"), max: rank("Legendary Eagle") },
+  ],
+  ratings: [{ avg: "55", title: "Aim Rating", value: "34", zScore: -1 }],
+  kdRatio: { value: "0.98", zScore: 0 },
+  winRate: { value: "60%", zScore: 2 },
+  profileUrls: { faceit: null },
+  aimRatingSkills: [{ avg: "9.15°", title: "Crosshair Placement", value: "12.34°", zScore: -1 }],
+  aimAuxSkills: [],
+  utilityRatingSkills: [{ avg: "261$", title: "Unused Utility on Death", value: "346$", zScore: -1 }],
+};
+
+const mini = {
+  name: "Test Player",
+  steam64Id: ME,
+  faceitNickname: "tester",
+  ratings: { aim: 33.7, positioning: 58.7, utility: 33.5, utilityQuality: 23.3, utilityQuantity: 48.2, gamesPlayed: 30, clutch: 0.16 },
+};
+
+const line = (steam64: string, team: number, o: Record<string, unknown> = {}) => ({
+  id: `ps-${steam64}`, gameId: GAME, steam64Id: steam64, name: steam64 === ME ? "Test Player" : "Other Player",
+  initialTeamNumber: team, totalKills: 20, totalDeaths: 15, hltvRating: 1.2, kast: 0.7, leetifyRating: 0.03, firstBulletAccuracy: 0.25, ...o,
+});
+
+const game = {
+  id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", teamScores: [13, 11],
+  hasBannedPlayer: false, hasSkeletonStats: true, gamePlayerRoundSkeletonStats: [{ roundNumber: 1, steam64Id: ME }],
+  details: { serverName: "test server", tickrate: 64, gameMode: null, mpMaxrounds: 24, surrenderedByInitialTeamNumber: null },
+  winRateForecasts: [{ initialTeamNumber: 2, winProbability: 40, loseProbability: 57, tieProbability: 3, teamAvgRank: 12000, expectedRoundDiff: -1 }],
+  parties: [{ party: 0, steam64Id: ME }, { party: 0, steam64Id: "76561190000000003" }],
+  playerStats: [line(OTHER, 3, { leetifyRating: 0.01 }), line(ME, 2), line("76561190000000003", 2, { leetifyRating: 0.05 })],
+  matchmakingGameStats: [{ id: "x", gameId: GAME, steam64Id: ME, rank: 13214, oldRank: 12860, rankType: 11, rankChanged: true }],
+  openingDuelPlayerStats: [{ steam64Id: ME, openingDuelAttemptsPercentage: 0.2, openingDuelSuccessPercentage: 0.5 }],
+  faceitGameStats: [], esplayGameStats: [{ id: "e", gameId: GAME, steam64Id: ME, gameFinishedAt: "x", game: null, esplayElo: 1500 }],
+  gamersClubGameStats: [], perfectWorldGameStats: [], renownGameStats: [], wingmanStats: [],
+};
+
+const clutches = [
+  { gameId: GAME, steam64Id: OTHER, roundNumber: 5, handicap: -1, clutchesWon: 0, totalKills: 1 },
+  { gameId: GAME, steam64Id: ME, roundNumber: 3, handicap: 0, clutchesWon: 1, totalKills: 1 },
+];
+
+const duels = [
+  { gameId: GAME, round: 2, attackerSteam64Id: OTHER, attackerName: "Other Player", victimSteam64Id: "76561190000000003", traded: true },
+  { gameId: GAME, round: 1, attackerSteam64Id: ME, attackerName: "Test Player", victimSteam64Id: OTHER, traded: false },
+];
+
+const filters = {
+  availableFriends: [{ steam64Id: OTHER, name: "Other Player" }],
+  availableMaps: ["de_mirage"],
+  availableDataSources: ["matchmaking"],
+  earliestGameDate: "2024-01-01",
+  latestGameDate: "2026-01-03",
+  currentPeriod: { start: "2026-01-01", end: "2026-01-03", count: 30 },
+  previousPeriod: { start: "2025-12-01", end: "2026-01-01", count: 30 },
+};
+
+export async function startFakeInternal(): Promise<FakeInternal> {
+  const api = { requests: [] } as unknown as FakeInternal;
+  const server: Server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    let body = "";
+    for await (const c of req) body += c;
+    api.requests.push({ method: req.method ?? "GET", path: url.pathname + url.search, authorization: req.headers.authorization, body: body || undefined });
+    const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
+    const p = url.pathname.replace(/^\/api/, "");
+    const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
+    const needsLogin = /^\/(myself|general-data|v2\/games\/history|focus-areas|search\/users|maps\/history|user\/|clubs?\/)/.test(p);
+    if (needsLogin && !loggedIn) return send(401, "Unauthorized");
+
+    if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
+    if (p === `/mini-profiles/${ME}`) return send(200, mini);
+    if (p === `/games/${GAME}`) return send(200, game);
+    if (p === `/games/${GAME}/clutches`) return send(200, clutches);
+    if (p === `/games/${GAME}/opening-duels`) return send(200, duels);
+    if (p === `/profile/${ME}/highlights`) return send(200, { highlights: [{ description: "ACE on Mirage", gameId: GAME, roundNumber: 10, url: "https://example.invalid/clip", thumbnailUrl: "https://example.invalid/t.jpg", status: "completed", isPinned: false, createdAt: "2026-01-01T21:00:00.000Z" }] });
+    if (p === `/profile/${ME}/teammates`) {
+      return send(200, { teammates: [5, 50, 20].map((n, i) => ({ steam64Id: `7656119000000001${i}`, steamNickname: `Mate ${n}`, matchesPlayedTogether: n, winRateTogether: 0.5, rank: null, isBanned: false })) });
+    }
+    if (p === "/games/list-by-ids" && req.method === "POST") {
+      const { gameIds } = JSON.parse(body);
+      return send(200, gameIds.map((id: string, i: number) => ({ id, finishedAt: `2026-01-0${i + 1}T20:00:00.000Z`, dataSource: "matchmaking", mapName: "de_mirage", score: [13, 5], playerStats: [{ hltvRating: 1 + i / 10, leetifyRating: 0.01, aim: 50, matchResult: "win", dataSourceRanks: { rankValue: 13000, rankType: 11, rankValueChange: id === "g3" ? 120 : -80 } }] })));
+    }
+    if (p === "/valve/calculated-premier-leaderboard") return send(200, { page: 1, totalCount: 1, rows: [{ rank: 1, name: "Top", rating: 30000 }] });
+    if (p === "/premier/calculated-top-leetify-leaderboard") return send(200, { rows: [{ rank: 1, name: "Top Leetify", rating: 29000 }] });
+
+    // Login
+    if (p === "/myself") return send(200, { steam64Id: ME, steamNickname: "Test Player", email: "secret@example.invalid" });
+    if (p === "/general-data") {
+      const period = { gamesPlayed: 30, gamesWon: 18, gamesLost: 12, gamesTied: 0, winRate: 60, gamesTotals: { adr: 84.1 }, games: [{ gameId: GAME }] };
+      return send(200, { generalData: { current: period, previous: period }, filters });
+    }
+    if (p === "/general-data/clutches") return send(200, { currentPeriod: { overall: { numberOfClutches: 51 } }, previousPeriod: {} });
+    if (p === "/general-data/situations") return send(200, { _5v4: { roundsPlayed: 10, roundsWon: 7 }, _4v5: { roundsPlayed: 10, roundsWon: 3 } });
+    if (p === "/general-data/opening-duels/summary") return send(200, { attempts: 0.21, success: 0.49 });
+    if (p === "/user/stats/opening-rating") return send(200, { openingRating: -0.0144 });
+    if (p === "/maps/history") return send(200, { allMapsWithPeriods: [{ mapName: "de_nuke", totalGames: 2 }, { mapName: "de_mirage", totalGames: 9 }], filters });
+    if (p === "/user/game-filters") return send(200, { availableClubMembers: { [CLUB]: [] } });
+    if (p === `/clubs/info/${CLUB}`) return send(200, { id: CLUB, name: "Test Club", tag: "TC", members: [{ steamNickname: "Test Player", steam64Id: ME, role: "owner", ranks: [{ type: "premier", skillLevel: 13214 }, { type: "de_nuke", skillLevel: 0 }] }] });
+    if (p.startsWith(`/club/${CLUB}/leaderboards/week/`)) return send(200, { from: "2026-01-05T07:00:00.000Z", to: "2026-01-12T06:59:59.999Z", players: [{ steam64Id: ME, leetifyRating: 0.02, ranks: [] }, { steam64Id: OTHER, leetifyRating: 0.05, ranks: [] }] });
+    if (p === `/club/${CLUB}/map-stats/all-maps`) return send(200, { fiveVsFourRoundsPlayed: 10, filters, availableMapNames: [] });
+    if (p === "/v2/games/history") return send(200, { games: [{ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", score: [13, 11], playerStats: [{ steam64Id: ME, hltvRating: 1.2, collectibleAchievements: { 1: 1 } }] }] });
+    if (p === "/focus-areas") return send(200, { goalRank: { skillLevel: 15000 }, activeFocusAreas: [{ focusAreaId: "a", userImportance: 10 }, { focusAreaId: "b", userImportance: 50 }] });
+    if (p === "/search/users" && req.method === "POST") return send(200, [{ nickname: "found", steam64Id: OTHER, userId: "u1", verifiedPro: false }]);
+    send(404, "Could not find whatever was looked for");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  api.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  api.close = () => new Promise((r) => server.close(() => r()));
+  return api;
+}

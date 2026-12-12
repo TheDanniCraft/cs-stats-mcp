@@ -12,6 +12,8 @@ import { DATA_SOURCES, LeetifyClient, LeetifyError, parsePlayer, samePlayer, typ
 import { resolveVanity } from "./steam.js";
 import { PER_MATCH_UNITS, PROFILE_UNITS } from "./units.js";
 import { aggregate, byMap, COMPUTED_NOTE, forPlayer, matchLine, scoreboard, type PlayerMatch } from "./stats.js";
+import type { InternalClient } from "./internal.js";
+import { registerUnofficialTools } from "./unofficial.js";
 
 export interface ToolContext {
   client: LeetifyClient;
@@ -20,15 +22,17 @@ export interface ToolContext {
   /** The configured player ("me"). Without one, set_context sets it per session. */
   defaultPlayer?: string;
   allowOtherPlayers: boolean;
+  /** Client for Leetify's internal web API; only set when LEETIFY_UNOFFICIAL=true. */
+  internal?: InternalClient;
 }
 
-type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
+export type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
 /**
  * Leetify's developer guidelines require crediting "Data Provided by Leetify"
  * and linking back with "View on Leetify" wherever their data is shown.
  */
-const ok = (data: unknown): ToolResult => {
+export const ok = (data: unknown): ToolResult => {
   const links = leetifyLinks(data);
   const credit = [
     "Data Provided by Leetify (https://leetify.com/)",
@@ -45,8 +49,10 @@ function leetifyLinks(data: unknown): string[] {
     if (depth > 2 || v === null || typeof v !== "object") return;
     if (Array.isArray(v)) return v.slice(0, 1).forEach((x) => walk(x, depth + 1));
     const o = v as Record<string, unknown>;
-    if (!steam64 && typeof o.steam64_id === "string") steam64 = o.steam64_id;
-    if (!gameId && typeof o.game_id === "string") gameId = o.game_id;
+    const s = o.steam64_id ?? o.steam64Id;
+    const g = o.game_id ?? o.gameId;
+    if (!steam64 && typeof s === "string") steam64 = s;
+    if (!gameId && typeof g === "string") gameId = g;
     for (const x of Object.values(o)) walk(x, depth + 1);
   };
   walk(data, 0);
@@ -55,9 +61,9 @@ function leetifyLinks(data: unknown): string[] {
   if (gameId) out.push(`https://leetify.com/app/match-details/${gameId}`);
   return out;
 }
-const fail = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
+export const fail = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
-function handle<A>(fn: (args: A) => Promise<unknown>) {
+export function handle<A>(fn: (args: A) => Promise<unknown>) {
   return async (args: A): Promise<ToolResult> => {
     try {
       return ok(await fn(args));
@@ -238,7 +244,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     "validate_api_key",
     {
       title: "Check Leetify API key",
-      description: "Checks whether the configured Leetify API key is accepted (GET /api-key/validate).",
+      description: "Checks whether the configured Leetify API key is accepted (GET /api-key/validate), and shows the server's setup: who \"me\" is, and whether the unofficial and login tools are turned on.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -251,6 +257,8 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
         my_player: me ? ("steam64" in me ? me.steam64 : me.leetifyId) : null,
         my_player_source: ctx.defaultPlayer ? "config" : me ? "set_context" : null,
         other_players_allowed: ctx.allowOtherPlayers,
+        unofficial_tools: ctx.internal ? "on (LEETIFY_UNOFFICIAL=true)" : "off: the operator can turn them on with LEETIFY_UNOFFICIAL=true (undocumented internal Leetify endpoints, outside the official API)",
+        login_tools: ctx.internal?.hasSession ? "on (LEETIFY_SESSION_TOKEN set)" : "off: they need LEETIFY_UNOFFICIAL=true and LEETIFY_SESSION_TOKEN",
       };
     }),
   );
@@ -283,13 +291,19 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get skill ratings",
       description:
-        "Leetify skill ratings of a player: aim, positioning, utility (0-100 scores) and clutch, opening, CT and T Leetify Rating (raw values; the app shows them ×100 with a sign, e.g. clutch 0.0967 → '+9.67')." + " " + PROFILE_UNITS,
+        "Leetify skill ratings of a player: aim, positioning, utility (0-100 scores) and clutch, opening, CT and T Leetify Rating (raw values; the app shows them ×100 with a sign, e.g. clutch 0.0967 → '+9.67'). With the unofficial tools on, also utility quality and quantity (0-100 scores)." + " " + PROFILE_UNITS,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     handle(async ({ player }) => {
       const p = await client.getProfile(await resolve(player));
-      return { name: p.name, steam64_id: p.steam64_id, ...p.rating };
+      const out: Record<string, unknown> = { name: p.name, steam64_id: p.steam64_id, ...p.rating };
+      if (ctx.internal) {
+        // Leetify's mini profile splits the utility rating into quality and quantity.
+        const r = (await ctx.internal.miniProfile(p.steam64_id).catch(() => null))?.ratings;
+        if (r) out.utility_details = { utilityQuality: r.utilityQuality, utilityQuantity: r.utilityQuantity, gamesPlayed: r.gamesPlayed, source: "Leetify internal API (unofficial)" };
+      }
+      return out;
     }),
   );
 
@@ -298,7 +312,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get ranks",
       description:
-        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). "rank" holds the player's rank per mode: Leetify's current value, or, if Leetify reports none (expired or not played this season), the rank from the player's most recent match of that mode within their last 100 matches. A rank only changes when its mode is played, so present it as the player's rank. null means no rank is known. The raw API fields follow unchanged under "api".`,
+        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). "rank" holds the player's rank per mode: Leetify's current value, or, if Leetify reports none (expired or not played this season), the rank from the player's most recent match of that mode within their last 100 matches. A rank only changes when its mode is played, so present it as the player's rank. null means no rank is known. The raw API fields follow unchanged under "api". With the unofficial tools on, ranks missing from the API are filled from Leetify's internal data (as a name, e.g. "Gold Nova 3" or "FACEIT Level 4"), "competitive_latest" is the most recent Competitive rank of any map, and "best_all_time" holds the best rank ever per mode.`,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -308,20 +322,38 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       const last = lastSeenRanks(p.recent_matches ?? []);
       // A rank only changes when its mode is played, so the last rank seen still is the rank.
       const pick = (current: number | null | undefined, mode: string) => current || last[mode]?.rank || null;
-      return {
-        name: p.name,
-        steam64_id: p.steam64_id,
-        rank: {
-          premier: pick(rest.premier, "premier"),
-          wingman: pick(rest.wingman, "wingman"),
-          faceit_level: rest.faceit || null,
-          faceit_elo: rest.faceit_elo || null,
-          renown: rest.renown || null,
-          competitive: (competitive ?? []).filter((c) => c.rank > 0),
-          leetify_rating: rest.leetify,
-        },
-        api: { ...rest },
+      const rank: Record<string, unknown> = {
+        premier: pick(rest.premier, "premier"),
+        wingman: pick(rest.wingman, "wingman"),
+        faceit_level: rest.faceit || null,
+        faceit_elo: rest.faceit_elo || null,
+        renown: rest.renown || null,
+        competitive: (competitive ?? []).filter((c) => c.rank > 0),
+        leetify_rating: rest.leetify,
       };
+      const out: Record<string, unknown> = { name: p.name, steam64_id: p.steam64_id, rank };
+      if (ctx.internal) {
+        // The extension summary knows the latest rank of every mode (also outside the last
+        // 100 matches) and the best one of all time.
+        const summary = await ctx.internal.summary(p.steam64_id).catch(() => null);
+        const modes: Record<string, { latest: unknown; max: unknown; elo: unknown }> = {};
+        for (const r of summary?.ranks ?? []) {
+          modes[String(r.dataSource).toLowerCase()] = { latest: rankValue(r.latest), max: rankValue(r.max), elo: r.latestEloFormatted ?? null };
+        }
+        rank.premier ??= modes.premier?.latest ?? null;
+        rank.wingman ??= modes.wingman?.latest ?? null;
+        // FACEIT level and Elo come together from the summary: it is fresher than the public API's faceit_elo.
+        if (modes.faceit?.latest) {
+          rank.faceit_level = modes.faceit.latest;
+          rank.faceit_elo = modes.faceit.elo ? Number(modes.faceit.elo) : rank.faceit_elo;
+        }
+        if (modes.competitive?.latest) rank.competitive_latest = modes.competitive.latest;
+        if (summary) {
+          out.best_all_time = Object.fromEntries(Object.entries(modes).map(([m, v]) => [m, v.max]).filter(([, v]) => v != null));
+        }
+      }
+      out.api = { ...rest };
+      return out;
     }),
   );
 
@@ -330,16 +362,23 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get rank history",
       description:
-        "The rank a player had in each of their last 100 matches (from the profile's recent matches), newest first, for Premier (CS Rating), Competitive (skill group of that map) and Wingman (skill group). Use it for rank progression or the last known rank when the current one has expired. Matches without a rank (0) are left out. Ranks older than these 100 matches are not available in the API.",
+        "The rank a player had in each of their last 100 matches (from the profile's recent matches), newest first, for Premier (CS Rating), Competitive (skill group of that map) and Wingman (skill group). Use it for rank progression or the last known rank when the current one has expired. Matches without a rank (0) are left out. Ranks older than these 100 matches are not available in the API. With the unofficial tools on, each match also has rank_change (Premier: CS Rating points won or lost; Competitive/Wingman: skill groups up or down).",
       inputSchema: { player, mode: z.enum(["premier", "competitive", "wingman"]).optional().describe("Only this mode.") },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     handle(async ({ player, mode }) => {
       const p = await client.getProfile(await resolve(player));
       const history = (p.recent_matches ?? [])
-        .map((m) => ({ mode: RANK_TYPES[String(m.rank_type)], finished_at: m.finished_at, map_name: m.map_name, rank: m.rank, outcome: m.outcome }))
+        .map((m) => ({ mode: RANK_TYPES[String(m.rank_type)], game_id: m.id, finished_at: m.finished_at, map_name: m.map_name, rank: m.rank, outcome: m.outcome }))
         .filter((m) => m.mode && m.rank > 0 && (!mode || m.mode === mode))
         .sort((a, b) => b.finished_at.localeCompare(a.finished_at));
+      if (ctx.internal) {
+        // One request for all matches: the internal API knows by how much each one changed the rank.
+        const ids = (p.recent_matches ?? []).map((m) => m.id);
+        const lines = await ctx.internal.gamesByIds(ids, p.steam64_id).catch(() => []);
+        const change = new Map(lines.map((g) => [g.id as string, g.playerStats?.[0]?.dataSourceRanks?.rankValueChange ?? null]));
+        for (const h of history as Record<string, unknown>[]) h.rank_change = change.get(h.game_id as string) ?? null;
+      }
       return { name: p.name, steam64_id: p.steam64_id, matches_with_rank: history.length, history };
     }),
   );
@@ -431,6 +470,112 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     "Leetify Rating per match (leetify_rating, plus CT and T side), as Leetify returns it. The computed leetify_rating is weighted by rounds, the way Leetify averages it (over the last 30 matches it equals the profile's rating). For Leetify's own CT/T side ratings use get_ratings.",
     (a) => ({ leetify_rating: a.leetify_rating }),
     (l) => ({ leetify_rating: l.leetify_rating, ct_leetify_rating: l.ct_leetify_rating, t_leetify_rating: l.t_leetify_rating }),
+  );
+
+  // ── Breakdowns (official per-match fields, grouped by topic) ───────────────
+
+  const ratio = (a: number, b: number, d = 4) => (b ? Math.round((a / b) * 10 ** d) / 10 ** d : null);
+
+  const breakdown = (
+    name: string,
+    title: string,
+    description: string,
+    fields: { counts: string[]; values: string[]; lifetime: RegExp },
+    derive: (t: Record<string, number>) => Record<string, unknown>,
+  ) =>
+    server.registerTool(
+      name,
+      {
+        title,
+        description: `${description} Covers the player's most recent matches (default 20), optionally filtered by map or source. "per_match" holds Leetify's values unchanged; "computed" holds totals and ratios this server derived from them; "lifetime" holds Leetify's own long-term averages from the profile (already 0-100 percentages, unlike the per-match fractions). ${PER_MATCH_UNITS}`,
+        inputSchema: { player, matches: matchCount(20), map: mapFilter, data_source: sourceFilter },
+        annotations: { readOnlyHint: true, openWorldHint: true },
+      },
+      handle(async ({ player, matches, map, data_source }) => {
+        const { steam64, ms } = await playerMatches(player, { matches, map, source: data_source }, 20);
+        const totals: Record<string, number> = {};
+        for (const f of fields.counts) totals[f] = ms.reduce((a, m) => a + (Number(m.me[f]) || 0), 0);
+        const stats = (await client.getProfile({ steam64 }).catch(() => null))?.stats ?? {};
+        return {
+          steam64_id: steam64,
+          ...period(ms),
+          computed: { note: COMPUTED_NOTE, ...Object.fromEntries(Object.entries(totals).map(([k, v]) => [`total_${k}`, v])), ...derive(totals) },
+          lifetime: Object.fromEntries(Object.entries(stats).filter(([k]) => fields.lifetime.test(k))),
+          per_match: ms.map((m) => ({
+            game_id: m.match.id,
+            finished_at: m.match.finished_at,
+            map_name: m.match.map_name,
+            ...Object.fromEntries([...fields.counts, ...fields.values].map((f) => [f, m.me[f] ?? null])),
+          })),
+        };
+      }),
+    );
+
+  breakdown(
+    "get_utility_stats",
+    "Get utility stats",
+    "Grenade usage: flashbangs (thrown, enemies and teammates flashed, average blind duration, flashes leading to kills, flash assists), HE damage to enemies and teammates, molotovs, smokes, and the value of unused utility on death.",
+    {
+      counts: ["flashbang_thrown", "flashbang_hit_foe", "flashbang_hit_friend", "flashbang_leading_to_kill", "flash_assist", "he_thrown", "molotov_thrown", "smoke_thrown"],
+      values: ["flashbang_hit_foe_avg_duration", "he_foes_damage_avg", "he_friends_damage_avg", "utility_on_death_avg"],
+      lifetime: /flash|^he_|utility/,
+    },
+    (t) => ({
+      flashbang_hit_foe_per_flashbang: ratio(t.flashbang_hit_foe, t.flashbang_thrown),
+      flashbang_hit_friend_per_flashbang: ratio(t.flashbang_hit_friend, t.flashbang_thrown),
+    }),
+  );
+
+  breakdown(
+    "get_aim_stats",
+    "Get aim stats",
+    "Aim details: shots fired and hit (body and head), accuracy (all shots, when the enemy is spotted, head), spray accuracy, counter-strafing (good and bad shots), crosshair placement (preaim, degrees) and reaction time (Time to Damage).",
+    {
+      counts: ["shots_fired", "shots_fired_enemy_spotted", "shots_hit_enemy_spotted", "shots_hit_foe", "counter_strafing_shots_all", "counter_strafing_shots_good", "counter_strafing_shots_bad"],
+      values: ["accuracy", "accuracy_enemy_spotted", "accuracy_head", "spray_accuracy", "counter_strafing_shots_good_ratio", "preaim", "reaction_time"],
+      lifetime: /accuracy|counter_strafing|preaim|reaction_time/,
+    },
+    (t) => ({
+      accuracy_enemy_spotted: ratio(t.shots_hit_enemy_spotted, t.shots_fired_enemy_spotted),
+      counter_strafing_shots_good_ratio: ratio(t.counter_strafing_shots_good, t.counter_strafing_shots_all),
+    }),
+  );
+
+  breakdown(
+    "get_trade_stats",
+    "Get trade stats",
+    "Trading: trade kills (chances to avenge a teammate, attempts, successes) and traded deaths (chances for teammates to avenge you, attempts, successes), with Leetify's per-match percentages.",
+    {
+      counts: ["trade_kill_opportunities", "trade_kill_attempts", "trade_kills_succeed", "traded_death_opportunities", "traded_death_attempts", "traded_deaths_succeed"],
+      values: ["trade_kill_attempts_percentage", "trade_kills_success_percentage", "traded_death_attempts_percentage", "traded_deaths_success_percentage"],
+      lifetime: /trade/,
+    },
+    (t) => ({
+      trade_kill_attempts_percentage: ratio(t.trade_kill_attempts, t.trade_kill_opportunities),
+      trade_kills_success_percentage: ratio(t.trade_kills_succeed, t.trade_kill_opportunities),
+      traded_death_attempts_percentage: ratio(t.traded_death_attempts, t.traded_death_opportunities),
+      traded_deaths_success_percentage: ratio(t.traded_deaths_succeed, t.traded_death_opportunities),
+    }),
+  );
+
+  server.registerTool(
+    "get_opening_duel_stats",
+    {
+      title: "Get opening duel stats",
+      description:
+        "Opening duels (the first kill of a round): Leetify's long-term success rate and aggression success per side (CT and T, 0-100 percentages) and the opening rating (raw, shown ×100 with a sign). For every single opening duel of one match use get_match_opening_duels.",
+      inputSchema: { player },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    handle(async ({ player }) => {
+      const p = await client.getProfile(await resolve(player));
+      return {
+        name: p.name,
+        steam64_id: p.steam64_id,
+        opening_rating: p.rating.opening,
+        ...Object.fromEntries(Object.entries(p.stats).filter(([k]) => /opening/.test(k))),
+      };
+    }),
   );
 
   // ── Aggregates ─────────────────────────────────────────────────────────────
@@ -549,10 +694,18 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       );
     }),
   );
+
+  registerUnofficialTools(server, ctx, { player, resolve, steam64Of, matchCount, sourceFilter });
 }
 
 /** rank_type values seen in Leetify's recent matches. */
 const RANK_TYPES: Record<string, "premier" | "competitive" | "wingman"> = { "11": "premier", "12": "competitive", "7": "wingman" };
+
+/** A rank from Leetify's internal summary: a number (CS Rating) or { label: "Gold Nova 3" }. */
+function rankValue(r: unknown): number | string | null {
+  if (r && typeof r === "object") return ((r as { label?: string }).label ?? null);
+  return typeof r === "number" && r > 0 ? r : null;
+}
 
 /** Newest non-zero rank per mode in the profile's recent matches. */
 function lastSeenRanks(recent: { rank_type: number | string; rank: number; finished_at: string; map_name: string }[]) {

@@ -1,0 +1,212 @@
+/**
+ * Client for Leetify's internal web API (https://api.cs-prod.leetify.com/api),
+ * the one the leetify.com app and the browser extension use.
+ *
+ * UNOFFICIAL: these endpoints are undocumented, not part of Leetify's public API,
+ * and can change or disappear at any time. Only used when LEETIFY_UNOFFICIAL=true.
+ * The login endpoints additionally need LEETIFY_SESSION_TOKEN, the Bearer token of
+ * a logged-in leetify.com session; they always read that account's own data.
+ */
+import { createHash } from "node:crypto";
+import { cached, LeetifyError } from "./leetify.js";
+
+/** Loosely typed: the shapes are Leetify's internal ones and are passed through. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Json = any;
+
+export interface InternalOptions {
+  baseUrl: string;
+  timeoutMs: number;
+  cacheTtlMs: number;
+  /** Bearer token of a leetify.com session, for the login endpoints. */
+  sessionToken?: string;
+}
+
+/** Economy filter of the login stats, as the Leetify app numbers the round types. */
+export const ROUND_ECONOMY = { pistol: 1, eco: 2, semi_eco: 3, semi_buy: 4, full_buy: 5 } as const;
+/** Side filter: the team number of the side (2 = T, 3 = CT). */
+export const SIDE = { t: 2, ct: 3 } as const;
+
+export class InternalClient {
+  private readonly tokenHash: string;
+
+  constructor(private readonly opts: InternalOptions) {
+    this.tokenHash = createHash("sha256").update(opts.sessionToken ?? "").digest("hex").slice(0, 16);
+  }
+
+  get hasSession(): boolean {
+    return !!this.opts.sessionToken;
+  }
+
+  // ── No login ───────────────────────────────────────────────────────────────
+
+  /** What the browser extension shows: ranks (current and all-time best), ratings, aim and utility skills with averages. */
+  summary(steam64: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/browser-extension-summary`);
+  }
+
+  /** Mini profile: ranks per map, detailed ratings (utility quality/quantity…), FACEIT nickname, Leetify user ID. */
+  miniProfile(steam64: string): Promise<Json> {
+    return this.get(`/mini-profiles/${steam64}`);
+  }
+
+  /** Full match: win forecasts, premades, rank changes, ~100 stats per player, per-platform stats. */
+  game(gameId: string): Promise<Json> {
+    return this.get(`/games/${encodeURIComponent(gameId)}`);
+  }
+
+  clutches(gameId: string): Promise<Json[]> {
+    return this.get(`/games/${encodeURIComponent(gameId)}/clutches`);
+  }
+
+  openingDuels(gameId: string): Promise<Json[]> {
+    return this.get(`/games/${encodeURIComponent(gameId)}/opening-duels`);
+  }
+
+  highlights(steam64: string): Promise<{ highlights: Json[] }> {
+    return this.get(`/profile/${steam64}/highlights`);
+  }
+
+  /** Every teammate of all time, with matches and win rate together. */
+  teammates(steam64: string): Promise<{ teammates: Json[] }> {
+    return this.get(`/profile/${steam64}/teammates`);
+  }
+
+  /** One player's line (rank and rank change, HLTV rating, aim/utility/positioning…) in many games, in one request. */
+  gamesByIds(gameIds: string[], steam64: string): Promise<Json[]> {
+    if (!gameIds.length) return Promise.resolve([]);
+    return this.post("/games/list-by-ids", { gameIds, steam64Id: steam64 }, false);
+  }
+
+  /** Premier leaderboards: Valve's official one (by region) or Leetify's top 50. */
+  premierLeaderboard(source: "valve" | "leetify", season: number, page: number, region: string): Promise<Json> {
+    if (source === "leetify") return this.get("/premier/calculated-top-leetify-leaderboard", new URLSearchParams({ season: String(season) }));
+    return this.get("/valve/calculated-premier-leaderboard", new URLSearchParams({ season: String(season), page: String(page), region, isCeleb: "false" }));
+  }
+
+  // ── Login (the session token's own account) ────────────────────────────────
+
+  myself(): Promise<Json> {
+    return this.get("/myself", undefined, true);
+  }
+
+  /** Stats of the current and the previous period, with the app's filters. */
+  generalData(params: URLSearchParams): Promise<Json> {
+    return this.get("/general-data", params, true);
+  }
+
+  gamesHistory(): Promise<{ games: Json[] }> {
+    return this.get("/v2/games/history", undefined, true);
+  }
+
+  focusAreas(): Promise<Json> {
+    return this.get("/focus-areas", undefined, true);
+  }
+
+  /** Clutches (1v1 … 1v5) of the current and previous period. */
+  clutchStats(params: URLSearchParams): Promise<Json> {
+    return this.get("/general-data/clutches", params, true);
+  }
+
+  /** Rounds played and won with a man advantage (5v4) or disadvantage (4v5). */
+  situations(params: URLSearchParams): Promise<Json> {
+    return this.get("/general-data/situations", params, true);
+  }
+
+  openingDuelSummary(params: URLSearchParams): Promise<Json> {
+    return this.get("/general-data/opening-duels/summary", params, true);
+  }
+
+  openingRating(params: URLSearchParams): Promise<Json> {
+    return this.get("/user/stats/opening-rating", params, true);
+  }
+
+  /** Win rates per map, overall and per side, current vs previous period. */
+  mapsHistory(params: URLSearchParams): Promise<Json> {
+    return this.get("/maps/history", params, true);
+  }
+
+  /** Filter options of the account, including the IDs of its clubs. */
+  gameFilters(): Promise<Json> {
+    return this.get("/user/game-filters", undefined, true);
+  }
+
+  clubInfo(clubId: string): Promise<Json> {
+    return this.get(`/clubs/info/${encodeURIComponent(clubId)}`, undefined, true);
+  }
+
+  /** The club's leaderboard for the week that contains `at`. */
+  clubWeek(clubId: string, at: string): Promise<Json> {
+    return this.get(`/club/${encodeURIComponent(clubId)}/leaderboards/week/${encodeURIComponent(at)}`, undefined, true);
+  }
+
+  clubMapStats(clubId: string): Promise<Json> {
+    return this.get(`/club/${encodeURIComponent(clubId)}/map-stats/all-maps`, undefined, true);
+  }
+
+  searchUsers(query: string): Promise<Json[]> {
+    return this.post("/search/users", { query }, true);
+  }
+
+  // ── Plumbing ───────────────────────────────────────────────────────────────
+
+  private get<T>(path: string, params?: URLSearchParams, login = false): Promise<T> {
+    const url = this.url(path, params);
+    const key = `internal ${login ? this.tokenHash : "-"} GET ${url}`;
+    return cached(key, this.opts.cacheTtlMs, () => this.request<T>("GET", url, undefined, login));
+  }
+
+  private post<T>(path: string, body: unknown, login: boolean): Promise<T> {
+    const url = this.url(path);
+    const json = JSON.stringify(body);
+    const key = `internal ${login ? this.tokenHash : "-"} POST ${url} ${json}`;
+    return cached(key, this.opts.cacheTtlMs, () => this.request<T>("POST", url, json, login));
+  }
+
+  private url(path: string, params?: URLSearchParams): string {
+    const q = params?.toString();
+    return `${this.opts.baseUrl}/api${path}${q ? `?${q}` : ""}`;
+  }
+
+  private async request<T>(method: string, url: string, body: string | undefined, login: boolean): Promise<T> {
+    const headers: Record<string, string> = { Accept: "application/json", "User-Agent": "cs-stats-mcp" };
+    if (body) headers["Content-Type"] = "application/json";
+    if (login) {
+      if (!this.opts.sessionToken) throw new LeetifyError(LOGIN_OFF);
+      headers.Authorization = `Bearer ${this.opts.sessionToken}`;
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(this.opts.timeoutMs) });
+    } catch (e) {
+      const reason = e instanceof Error && e.name === "TimeoutError" ? `timed out after ${this.opts.timeoutMs} ms` : String(e);
+      throw new LeetifyError(`Could not reach Leetify's internal API: ${reason}`);
+    }
+    if (!res.ok) {
+      const text = (await res.text().catch(() => "")).slice(0, 200);
+      throw new LeetifyError(explainInternal(res.status, text, login, res.headers.get("retry-after")), res.status);
+    }
+    return (await res.json()) as T;
+  }
+}
+
+function explainInternal(status: number, body: string, login: boolean, retryAfter: string | null): string {
+  if (status === 401 && login) {
+    return "Leetify rejected the session token (LEETIFY_SESSION_TOKEN): it has expired or is invalid. Log in on leetify.com again and copy a fresh token.";
+  }
+  if (status === 403) return `Leetify refused this request${body ? `: ${body}` : ""}.`;
+  if (status === 401) return "Leetify wants a login for this request, so the internal endpoint seems to have changed.";
+  if (status === 404) return "Not found on Leetify (no such player or match, or the undocumented endpoint has changed).";
+  if (status === 429) return `Leetify is rate-limiting requests.${retryAfter ? ` Try again in ${retryAfter} seconds.` : " Try again later."}`;
+  return `Leetify internal API error ${status}${body ? `: ${body}` : ""}`;
+}
+
+// ── Messages for when these features are off ─────────────────────────────────
+
+const RISK =
+  "These are undocumented internal Leetify endpoints, not the official public API: they can change or break at any time. Leetify's Terms of Service let Leetify decide what counts as abuse of its service and close accounts for it, so automated use is at the operator's own risk.";
+
+export const UNOFFICIAL_OFF = `This tool is turned off on this server. It uses Leetify's internal web API, which the server operator can turn on by setting LEETIFY_UNOFFICIAL=true. ${RISK}`;
+
+export const LOGIN_OFF = `This tool is turned off on this server. It reads the data of a logged-in Leetify account, which the server operator can turn on by setting LEETIFY_UNOFFICIAL=true and LEETIFY_SESSION_TOKEN (the token of a logged-in leetify.com session). It then always shows that account's own data. ${RISK}`;

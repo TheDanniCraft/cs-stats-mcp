@@ -2,7 +2,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../src/config.js";
 
-const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT"];
+const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT", "LEETIFY_UNOFFICIAL", "LEETIFY_SESSION_TOKEN"];
 const saved = Object.fromEntries(VARS.map((v) => [v, process.env[v]]));
 afterEach(() => {
   for (const v of VARS) saved[v] === undefined ? delete process.env[v] : (process.env[v] = saved[v]);
@@ -36,4 +36,15 @@ test("cache is capped at 8 hours", () => {
 test("restricting to one player needs that player", () => {
   env({ LEETIFY_API_KEY: "k", LEETIFY_ALLOW_OTHER_PLAYERS: "false" });
   assert.throws(() => loadConfig([]), /needs LEETIFY_STEAM64_ID/);
+});
+
+test("unofficial tools are off by default; a session token needs them on", () => {
+  env({ LEETIFY_API_KEY: "k" });
+  assert.equal(loadConfig([]).unofficial, false);
+  env({ LEETIFY_API_KEY: "k", LEETIFY_SESSION_TOKEN: "t" });
+  assert.throws(() => loadConfig([]), /LEETIFY_UNOFFICIAL=true/);
+  env({ LEETIFY_API_KEY: "k", LEETIFY_UNOFFICIAL: "true", LEETIFY_SESSION_TOKEN: "Bearer t" });
+  const c = loadConfig([]);
+  assert.equal(c.unofficial, true);
+  assert.equal(c.sessionToken, "t");
 });

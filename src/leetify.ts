@@ -118,6 +118,26 @@ interface CacheEntry {
 const cache = new Map<string, CacheEntry>();
 const MAX_CACHE_ENTRIES = 500;
 
+/**
+ * In-memory cache shared by all clients. Failures are never cached. Leetify's
+ * developer guidelines allow caching for at most 8 hours (enforced in config.ts).
+ */
+export function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+  const now = Date.now();
+  const hit = cache.get(key);
+  if (hit && hit.expires > now) return hit.value as Promise<T>;
+  const value = load();
+  if (ttlMs > 0) {
+    if (cache.size >= MAX_CACHE_ENTRIES) {
+      for (const [k, v] of cache) if (v.expires <= now) cache.delete(k);
+      if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
+    }
+    cache.set(key, { expires: now + ttlMs, value });
+    value.catch(() => cache.delete(key));
+  }
+  return value;
+}
+
 export interface ClientOptions {
   apiKey?: string;
   baseUrl: string;
@@ -163,21 +183,7 @@ export class LeetifyClient {
 
   private get<T>(path: string, params?: URLSearchParams): Promise<T> {
     const url = this.url(path, params);
-    const key = `${this.keyHash} ${url}`;
-    const now = Date.now();
-    const hit = cache.get(key);
-    if (hit && hit.expires > now) return hit.value as Promise<T>;
-
-    const value = this.request(path, params, true) as Promise<T>;
-    if (this.opts.cacheTtlMs > 0) {
-      if (cache.size >= MAX_CACHE_ENTRIES) {
-        for (const [k, v] of cache) if (v.expires <= now) cache.delete(k);
-        if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
-      }
-      cache.set(key, { expires: now + this.opts.cacheTtlMs, value });
-      value.catch(() => cache.delete(key)); // never cache failures
-    }
-    return value;
+    return cached(`${this.keyHash} ${url}`, this.opts.cacheTtlMs, () => this.request(path, params, true) as Promise<T>);
   }
 
   private url(path: string, params?: URLSearchParams): string {

@@ -11,10 +11,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { LeetifyClient, type Match } from "../src/leetify.js";
 import { registerTools } from "../src/tools.js";
+import { InternalClient } from "../src/internal.js";
 
 const KEY = process.env.LEETIFY_API_KEY;
 const PLAYER = process.env.LEETIFY_TEST_PLAYER;
 const BASE = "https://api-public.cs-prod.leetify.com";
+const INTERNAL = "https://api.cs-prod.leetify.com";
 
 async function raw<T>(path: string): Promise<T> {
   const res = await fetch(BASE + path, { headers: { Authorization: `Bearer ${KEY}` } });
@@ -22,13 +24,14 @@ async function raw<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function mcp() {
+async function mcp(unofficial = false) {
   const server = new McpServer({ name: "live", version: "0" });
   registerTools(server, {
     client: new LeetifyClient({ apiKey: KEY, baseUrl: BASE, timeoutMs: 20_000, cacheTtlMs: 0 }),
     keySource: "server",
     defaultPlayer: PLAYER,
     allowOtherPlayers: true,
+    internal: unofficial ? new InternalClient({ baseUrl: INTERNAL, timeoutMs: 20_000, cacheTtlMs: 0 }) : undefined,
   });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
@@ -81,5 +84,25 @@ describe("live Leetify API", { skip: !KEY || !PLAYER ? "set LEETIFY_API_KEY and 
     const [api, tool] = await Promise.all([raw<{ ranks: Record<string, unknown> }>(`/v3/profile?steam64_id=${PLAYER}`), call("get_ranks")]);
     const { competitive, ...rest } = api.ranks;
     assert.deepEqual(tool.api, rest);
+  });
+
+  // Leetify's internal API, without login: checks that the undocumented endpoints still answer
+  // in the shape the unofficial tools expect.
+  test("unofficial: get_skill_breakdown matches the internal summary", async () => {
+    const call = await mcp(true);
+    const res = await fetch(`${INTERNAL}/api/profile/${PLAYER}/browser-extension-summary`);
+    assert.equal(res.status, 200);
+    const api = (await res.json()) as { aimRatingSkills: unknown };
+    assert.deepEqual((await call("get_skill_breakdown")).aim_skills, api.aimRatingSkills);
+  });
+
+  test("unofficial: match details and rating trend answer", async () => {
+    const call = await mcp(true);
+    const id = (await raw<Match[]>(`/v3/profile/matches?steam64_id=${PLAYER}`))[0].id;
+    const details = await call("get_match_details", { game_id: id });
+    assert.ok(details.players.some((p: { steam64Id: string }) => p.steam64Id === PLAYER));
+    const trend = await call("get_rating_trend", { matches: 3 });
+    assert.equal(trend.per_match.length, 3);
+    assert.equal(typeof trend.per_match[0].hltvRating, "number");
   });
 });
