@@ -1,7 +1,8 @@
 name: Publish to npm
 
 # Runs when a GitHub release is published. The release tag must match the
-# version in package.json (e.g. tag v0.1.0 for version 0.1.0).
+# version in package.json (e.g. tag v0.1.0 for version 0.1.0). The version is
+# staged on npm and published once approved on npmjs.com.
 on:
   release:
     types: [published]
@@ -28,6 +29,10 @@ jobs:
             echo "::error::Release tag $GITHUB_REF_NAME does not match package.json version $version"
             exit 1
           fi
+      # Staged publishing needs npm 11.15+; the npm bundled with Node may be older.
+      - run: npm install -g npm@12
       - run: npm ci
       - run: npm test
-      - run: npm publish
+      # Uploads the version to npm's staging area. It goes live once a maintainer
+      # approves it under "Staged Packages" on npmjs.com (with 2FA).
+      - run: npm stage publish
