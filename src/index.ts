@@ -38,8 +38,8 @@ function unofficialNote(config: Config): string {
     return "Some tools are listed as turned off (best ranks of all time, skill breakdown with crosshair placement, extended match details, clutches, opening duels, highlights, all-time teammates, progress reports, annual recaps, filtered stats…). They use undocumented internal Leetify endpoints and only work if the server operator sets LEETIFY_UNOFFICIAL=true. When the user asks for such data, tell them that, and that these endpoints are outside Leetify's official API.";
   }
   const login = config.sessionToken
-    ? " The login tools (get_filtered_stats, get_round_situations, get_map_overview, get_map_details, get_position_stats, get_flash_stats, get_spray_control, get_period_comparison, get_weapon_stats, get_personal_bests, get_club, get_focus_areas, search_players, get_account_match_history, get_sessions) read the configured player's own Leetify account."
-    : " The login tools (filtered stats, spray control, period comparison, weapons, map details, kills per callout, flashes, club, focus areas, sessions, player search…) are off: they need a personal instance with LEETIFY_STEAM64_ID and LEETIFY_SESSION_TOKEN.";
+    ? " The login tools (get_filtered_stats, get_round_situations, get_map_overview, get_map_details, get_position_stats, get_pro_flashes, get_flash_stats, get_spray_control, get_period_comparison, get_weapon_stats, get_personal_bests, get_club, get_focus_areas, search_players, get_account_match_history, get_sessions) read the configured player's own Leetify account."
+    : " The login tools (filtered stats, spray control, period comparison, weapons, map details, kills per callout, pro flash lineups, flashes, club, focus areas, sessions, player search…) are off: they need a personal instance with LEETIFY_STEAM64_ID and LEETIFY_SESSION_TOKEN.";
   return `Unofficial tools are on: they use Leetify's undocumented internal API and may break when Leetify changes it; if one fails, fall back to the official tools.${login}`;
 }
 

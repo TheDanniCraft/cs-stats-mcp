@@ -823,6 +823,72 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
   );
 
   tool(
+    "get_pro_flashes",
+    "login",
+    {
+      title: "Get pro flash lineups",
+      summary: "How professional players flash on a map: their most-used flash landing spots per side with how well each works (enemies blinded, teammates blinded, blind time, assists), where they throw each from with the exact position and view angles (a lineup to practise), and pro averages to compare the player's own flashes with (get_flash_stats).",
+      details: `From Leetify's collection of flashbangs in professional matches (about the last 3000 on the map). Landing spots are Leetify's clusters, best "score" (Leetify's flash score) first; positions are named with CS2 callouts. Rates are 0-1 fractions: hit_enemy_rate = share of flashes that blinded at least one enemy; enemies_per_flash / teammates_per_flash = average players blinded; blind_time in seconds. A lineup's position and angles come from a pro's actual throw that blinded enemies; position is where the grenade left the hand (about eye height), pitch/yaw the view angles (setang pitch yaw 0). Pros also jump- or run-throw, so a lineup is a starting point, not a guaranteed throw.`,
+      inputSchema: {
+        map: mapArg,
+        side: z.enum(["t", "ct"]).optional().describe("Only this side (default both)."),
+        spots: z.number().int().min(1).max(20).default(6).describe("Landing spots per side."),
+      },
+    },
+    async ({ map, side, spots }: { map: string; side?: "t" | "ct"; spots: number }) => {
+      const name = mapName(map);
+      const [d, callouts] = await Promise.all([internal!.proFlashes(name), internal!.callouts()]);
+      const hulls = callouts?.[name];
+      const at = (p: Json) => (hulls ? (placeName(hulls, p) ?? "unknown") : null);
+      const r = (x: number | undefined, n = 2) => (typeof x === "number" ? Math.round(x * 10 ** n) / 10 ** n : null);
+      const avg = (s: Json) =>
+        s && { flashes: s.thrown, hit_enemy_rate: r(s.hitFoeRate), enemies_per_flash: r(s.hitFoePerFlashbang), teammate_hit_rate: r(s.hitFriendRate), teammates_per_flash: r(s.hitFriendPerFlashbang), blind_time: r(s.blindDuration), assists_per_flash: r(s.assists) };
+      const lineup = (g: Json) => ({
+        from: at({ x: g.startPositionX, y: g.startPositionY, z: g.startPositionZ }),
+        position: { x: r(g.startPositionX, 1), y: r(g.startPositionY, 1), z: r(g.startPositionZ, 1) },
+        pitch: r(g.pitch), yaw: r(g.yaw),
+        result: { enemies_blinded: g.hitFoe, teammates_blinded: g.hitFriend, blind_time: r(g.blindDuration) },
+      });
+      const cluster = (c: Json) => {
+        const gs: Json[] = c.grenades ?? [];
+        const from = new Map<string, Json[]>();
+        for (const g of gs) {
+          const k = at({ x: g.startPositionX, y: g.startPositionY, z: g.startPositionZ }) ?? "unknown";
+          from.set(k, [...(from.get(k) ?? []), g]);
+        }
+        const best = (xs: Json[]) => [...xs].sort((a, b) => b.hitFoe - b.hitFriend - (a.hitFoe - a.hitFriend) || b.blindDuration - a.blindDuration)[0];
+        return {
+          lands: at(c),
+          landing: { x: r(c.x, 1), y: r(c.y, 1), z: r(c.z, 1) },
+          score: r(c.score),
+          flashes: gs.length,
+          pros: new Set(gs.map((g) => g.steam64Id)).size,
+          hit_enemy_rate: r(c.hitFoeRate),
+          enemies_per_flash: r(c.hitFoe),
+          teammate_hit_rate: r(c.hitFriendRate),
+          teammates_per_flash: r(c.hitFriend),
+          blind_time: r(c.blindDuration),
+          assists_per_flash: r(c.assists),
+          thrown_from: [...from]
+            .sort((a, b) => b[1].length - a[1].length)
+            .slice(0, 3)
+            .map(([place, xs]) => ({ place, flashes: xs.length, lineup: lineup(best(xs)) })),
+        };
+      };
+      const part = (key: "T" | "CT") => ({
+        pro_average: avg(d[`stats${key}`]),
+        landing_spots: [...(d[`level1${key}`] ?? [])].sort((a: Json, b: Json) => b.score - a.score).slice(0, spots).map(cluster),
+      });
+      return {
+        map: name,
+        pro_average: avg(d.stats),
+        ...(side !== "ct" && { t: part("T") }),
+        ...(side !== "t" && { ct: part("CT") }),
+      };
+    },
+  );
+
+  tool(
     "get_flash_stats",
     "login",
     {

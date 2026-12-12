@@ -179,6 +179,18 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       const box = (name: string, lo: number, hi: number) => ({ name, planes: [[1, 0, 0, hi], [-1, 0, 0, -lo], [0, 1, 0, 1000], [0, -1, 0, 1000], [0, 0, 1, 1000], [0, 0, -1, 1000]] });
       return send(200, { de_nuke: [box("BombsiteA", -10, 10), box("Lobby", 90, 110), box("Outside", 250, 290)] });
     }
+    if (p === "/grenades/flashes/pro") {
+      const g = (x: number, hitFoe: number, hitFriend: number, blind: number) => ({ steam64Id: `p${x}`, teamNumber: 2, startPositionX: x, startPositionY: 0, startPositionZ: 0, pitch: -10.123, yaw: 45.678, hitFoe, hitFriend, blindDuration: blind });
+      const stats = { thrown: 100, hitFoeRate: 0.5, hitFoePerFlashbang: 0.7, hitFriendRate: 0.2, hitFriendPerFlashbang: 0.3, blindDuration: 3.333, assists: 0.05 };
+      return send(200, {
+        stats, statsT: stats, statsCT: { ...stats, thrown: 40 },
+        level1T: [
+          { x: 0, y: 0, z: 0, score: 2, hitFoeRate: 0.4, hitFoe: 0.5, hitFriendRate: 0.1, hitFriend: 0.1, blindDuration: 3, assists: 0, grenades: [g(100, 0, 0, 0)] },
+          { x: 300, y: 0, z: 0, score: 5, hitFoeRate: 0.9, hitFoe: 1.2, hitFriendRate: 0, hitFriend: 0, blindDuration: 4, assists: 0.2, grenades: [g(0, 1, 1, 2), g(5, 2, 0, 4), g(100, 3, 0, 5)] },
+        ],
+        level1CT: [],
+      });
+    }
     if (p === "/grenades/flashes") {
       return send(200, { flashes: [{ gameId: GAME, hitFoe: 2, hitFriend: 0, blindDuration: 3, assists: 1, isBombPlanted: true }, { gameId: GAME, hitFoe: 0, hitFriend: 1, blindDuration: 1, assists: 0, isBombPlanted: false }, { gameId: "g2", hitFoe: 1, hitFriend: 0, blindDuration: 2, assists: 0, isBombPlanted: false }] });
     }

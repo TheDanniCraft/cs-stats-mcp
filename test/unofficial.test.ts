@@ -57,7 +57,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
-  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_flash_stats", "get_personal_bests",
+  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_personal_bests",
   "get_sessions",
 ];
 
@@ -283,6 +283,19 @@ describe("unofficial, with login", () => {
     const off = await call(await connect("login", { internal: new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0, sessionToken: TOKEN }) }), "get_position_stats", { map: "nuke" });
     assert.match(off.callouts, /not available/);
     assert.equal(off.t.spots[0].callout, "unknown");
+  });
+
+  test("get_pro_flashes: best landing spots first, named, with the best throw as lineup", async () => {
+    const p = await call(await connect("login"), "get_pro_flashes", { map: "nuke", side: "t" });
+    assert.equal(p.ct, undefined);
+    assert.equal(p.t.pro_average.blind_time, 3.33);
+    const [top, second] = p.t.landing_spots;
+    assert.equal(top.score, 5);
+    assert.equal(top.lands, "Outside");
+    assert.equal(second.lands, "Bombsite A");
+    assert.deepEqual(top.thrown_from[0], { place: "Bombsite A", flashes: 2, lineup: { from: "Bombsite A", position: { x: 5, y: 0, z: 0 }, pitch: -10.12, yaw: 45.68, result: { enemies_blinded: 2, teammates_blinded: 0, blind_time: 4 } } });
+    assert.equal(top.thrown_from[1].place, "Lobby");
+    assert.equal(top.pros, 3);
   });
 
   test("get_sessions", async () => {

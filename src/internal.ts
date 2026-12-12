@@ -199,6 +199,11 @@ export class InternalClient {
     return this.get(blinded ? "/grenades/flashes/blinded" : "/grenades/flashes", q, true);
   }
 
+  /** Flashbangs of professional players on one map: the most-used landing spots with their throws, and pro averages. */
+  proFlashes(map: string): Promise<Json> {
+    return this.get("/grenades/flashes/pro", new URLSearchParams({ mapName: map }), true);
+  }
+
   /** Personal bests and best achievement per type. */
   achievements(steam64: string): Promise<Json> {
     return this.get(`/collectible-achievements/best-by-type/${steam64}`, undefined, true);
