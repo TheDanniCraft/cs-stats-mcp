@@ -2,7 +2,7 @@
  * Configuration, read from environment variables.
  *
  * Everything is optional so the same build works as a local stdio server
- * (`npx leetify-mcp`) and as a self-hosted HTTP server (Docker).
+ * (`npx cs-stats-mcp`) and as a self-hosted HTTP server (Docker).
  */
 
 /**

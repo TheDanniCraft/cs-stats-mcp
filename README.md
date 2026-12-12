@@ -1,4 +1,4 @@
-# leetify-mcp
+# cs-stats-mcp
 
 An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leetify.com) public CS2 API. Ask your AI assistant things like *"What was my ADR over the last 10 games?"*, *"What's my best map?"* or *"Compare me with my duo partner"*.
 
@@ -7,7 +7,7 @@ An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leeti
 - **Multi-user mode**: a shared instance without a "me": every lookup names its player, and users can bring their own Leetify key.
 - **stdio and HTTP**: run it locally via `npx`, or self-host it as a Streamable HTTP endpoint (Docker, Coolify, MetaMCP…).
 
-**Data Provided by [Leetify](https://leetify.com/).** This is an unofficial community project, not affiliated with, sponsored or endorsed by Leetify. Use of the Leetify API is subject to Leetify's [Developer Guidelines](https://leetify.com/blog/leetify-api-developer-guidelines/).
+**Data Provided by [Leetify](https://leetify.com/).** This is an unofficial community project, not affiliated with, sponsored or endorsed by Leetify. Use of the Leetify API is subject to Leetify's Developer Guidelines (linked from the [API documentation](https://api-public-docs.cs-prod.leetify.com/)).
 
 ## Requirements
 
@@ -20,10 +20,10 @@ An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leeti
 ### Claude Code
 
 ```bash
-claude mcp add leetify \
+claude mcp add cs-stats \
   -e LEETIFY_API_KEY=your-key \
   -e LEETIFY_STEAM64_ID=7656119XXXXXXXXXX \
-  -- npx -y github:TheDanniCraft/leetify-mcp
+  -- npx -y github:TheDanniCraft/cs-stats-mcp
 ```
 
 ### Claude Desktop / Cursor / any MCP client
@@ -31,9 +31,9 @@ claude mcp add leetify \
 ```json
 {
   "mcpServers": {
-    "leetify": {
+    "cs-stats": {
       "command": "npx",
-      "args": ["-y", "github:TheDanniCraft/leetify-mcp"],
+      "args": ["-y", "github:TheDanniCraft/cs-stats-mcp"],
       "env": {
         "LEETIFY_API_KEY": "your-key",
         "LEETIFY_STEAM64_ID": "7656119XXXXXXXXXX"
@@ -43,7 +43,7 @@ claude mcp add leetify \
 }
 ```
 
-Once the package is published to npm, `github:TheDanniCraft/leetify-mcp` can be replaced with `leetify-mcp`.
+Once the package is published to npm, `github:TheDanniCraft/cs-stats-mcp` can be replaced with `cs-stats-mcp`.
 
 ## Self-hosting (HTTP)
 
@@ -113,28 +113,29 @@ Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leeti
 
 | Tool | Answers |
 |---|---|
-| `get_adr` | Average damage per round (weighted by rounds), with the value per match. |
+| `get_adr` | Damage per round (`dpr`, i.e. ADR) per match, plus the computed value over all listed matches. |
 | `get_kd` | K/D ratio, kills, deaths, assists, kills per round. |
-| `get_headshot_rate` | Headshot kill % and head accuracy. |
-| `get_win_rate` | Wins, losses, ties, win rate. |
-| `get_leetify_rating` | Average Leetify rating, CT and T side. |
+| `get_headshot_rate` | Headshot kills and head accuracy per match, plus the computed headshot kill share. |
+| `get_win_rate` | Result of each match, plus computed wins, losses and win share. |
+| `get_leetify_rating` | Leetify Rating per match (CT and T side too), plus computed averages. |
 | `get_ratings` | Aim, positioning, utility, clutch, opening ratings. |
 | `get_ranks` | Premier, FACEIT, Wingman, Renown, Competitive per map. |
 | `get_lifetime_stats` | Leetify's long-term averages (reaction time, preaim, spray, counter-strafing, utility, trades…). |
-| `get_stats_summary` | Recent form in one call: all of the above plus a per-map breakdown. |
-| `get_map_stats` | Win rate, ADR, K/D, HS% and rating per map. |
+| `get_stats_summary` | Computed recent form in one call: all of the above plus a per-map breakdown. |
+| `get_map_stats` | Computed per-map breakdown: matches, win share, dpr, K/D, headshot share, average rating. |
 | `get_last_match` | Your line of the latest match plus the full scoreboard. |
 | `compare_players` | Ranks, ratings and recent form of 2-5 players side by side. |
 | `get_recent_teammates` | Who you've played with most, with names and Premier rating. |
 
 ## Notes on the data
 
-- Every tool result ends with "Data Provided by Leetify" and a "View on Leetify" link to the profile or match, as Leetify's guidelines require. The server instructions ask the assistant to keep that credit and Leetify's metric names and scales.
+Leetify's guidelines forbid renaming, rescaling or recalculating their metrics, so:
 
+- **Leetify's values are passed through unchanged**, under the API's field names and units: `dpr` is damage per round (ADR), units stay as the API sends them. Careful, they differ between endpoints: per-match shares are fractions (`accuracy_head: 0.056`) and `reaction_time` is in seconds, while profile averages are percentages (`accuracy_head: 11.94`) and `reaction_time_ms` is in milliseconds; the profile `winrate` is a fraction. Ratings keep their own scale.
+- **Anything this server derives itself sits in a `computed` block** with a note saying so: totals and averages over several matches (e.g. `dpr` = total damage / rounds), `win_share`, `hs_kill_share`, per-map breakdowns. The match `outcome` is read from Leetify's team scores.
+- Every tool result ends with "Data Provided by Leetify" and a "View on Leetify" link to the profile or match. The server instructions ask the assistant to keep that credit and Leetify's metric names and scales.
 - Per-match data covers a player's **last 100 matches**. Lifetime numbers come from the profile.
-- ADR, K/D and HS% over several matches are computed from totals (damage / rounds, kills / deaths), not by averaging per-match values.
-- Leetify ratings are passed through as returned by the API.
-- Other players can only be looked up if their Leetify profile is accessible to the API.
+- Other players can only be looked up if their Leetify privacy settings allow it.
 
 ## Development
 

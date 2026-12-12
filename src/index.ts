@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * leetify-mcp: an MCP server for the Leetify public CS2 API.
+ * cs-stats-mcp: an MCP server for the Leetify public CS2 API.
  *
- *   stdio (default):  npx leetify-mcp
- *   HTTP:             MCP_TRANSPORT=http npx leetify-mcp   →  POST http://HOST:PORT/mcp
+ *   stdio (default):  npx cs-stats-mcp
+ *   HTTP:             MCP_TRANSPORT=http npx cs-stats-mcp   →  POST http://HOST:PORT/mcp
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
@@ -32,7 +32,7 @@ Leetify's developer guidelines apply to how you present results: credit the data
 
 /** @param clientKey multi mode only: the Leetify key a client sent with its request. */
 function buildServer(config: Config, clientKey?: string): McpServer {
-  const server = new McpServer({ name: "leetify-mcp", version: VERSION }, { instructions: instructions(config) });
+  const server = new McpServer({ name: "cs-stats-mcp", version: VERSION }, { instructions: instructions(config) });
   registerTools(server, {
     client: new LeetifyClient({
       // Multi mode: a client's own key is preferred, which spreads any rate limit across users.
@@ -48,7 +48,7 @@ function buildServer(config: Config, clientKey?: string): McpServer {
   return server;
 }
 
-const log = (...args: unknown[]) => console.error("[leetify-mcp]", ...args); // stdout belongs to the stdio transport
+const log = (...args: unknown[]) => console.error("[cs-stats-mcp]", ...args); // stdout belongs to the stdio transport
 
 async function runStdio(config: Config) {
   if (!config.apiKey) log("warning: LEETIFY_API_KEY is not set; the Leetify API will reject requests.");
@@ -76,7 +76,7 @@ function runHttp(config: Config) {
     if (path !== "/mcp") return json(res, 404, { error: "Not found. The MCP endpoint is /mcp." });
 
     if (config.authToken && !authorized(req, config.authToken)) {
-      res.setHeader("WWW-Authenticate", 'Bearer realm="leetify-mcp"');
+      res.setHeader("WWW-Authenticate", 'Bearer realm="cs-stats-mcp"');
       return json(res, 401, { error: "Missing or invalid bearer token." });
     }
 

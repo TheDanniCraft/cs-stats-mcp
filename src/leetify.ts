@@ -187,7 +187,7 @@ export class LeetifyClient {
   }
 
   private async request(path: string, params: URLSearchParams | undefined, json: boolean): Promise<unknown> {
-    const headers: Record<string, string> = { Accept: "application/json", "User-Agent": "leetify-mcp" };
+    const headers: Record<string, string> = { Accept: "application/json", "User-Agent": "cs-stats-mcp" };
     if (this.opts.apiKey) headers.Authorization = `Bearer ${this.opts.apiKey}`;
 
     let res: Response;

@@ -1,10 +1,20 @@
 /**
- * Turns raw Leetify match data into the small, LLM-friendly numbers the
- * convenience tools return (ADR, K/D, HS%, win rate, per-map breakdowns…).
+ * Helpers that shape Leetify match data for the tools.
+ *
+ * Leetify's developer guidelines forbid renaming, rescaling or recalculating
+ * their metrics. So:
+ *  - values Leetify returns are passed through unchanged, under the API's own
+ *    field names and units (fractions stay fractions, seconds stay seconds);
+ *  - numbers this server derives itself (totals and averages over several
+ *    matches, win/loss from team scores) live in a separate `computed` block
+ *    that says so.
  */
 import type { Match, MatchPlayerStats } from "./leetify.js";
 
 export type Outcome = "win" | "loss" | "tie";
+
+export const COMPUTED_NOTE =
+  "Computed by this server from Leetify's per-match values over the matches listed; not a metric provided by Leetify.";
 
 /** A match seen from one player's perspective. */
 export interface PlayerMatch {
@@ -28,89 +38,101 @@ export function forPlayer(matches: Match[], steam64: string): PlayerMatch[] {
   return out.sort((a, b) => b.match.finished_at.localeCompare(a.match.finished_at));
 }
 
-const round = (n: number, d = 2) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
-const sum = (xs: PlayerMatch[], f: (m: PlayerMatch) => number) => xs.reduce((a, m) => a + (Number(f(m)) || 0), 0);
-const avg = (xs: PlayerMatch[], f: (m: PlayerMatch) => number) => (xs.length ? sum(xs, f) / xs.length : NaN);
+const round = (n: number, d = 4) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
+const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
+const sum = (xs: PlayerMatch[], f: (m: PlayerMatch) => unknown) => xs.reduce((a, m) => a + num(f(m)), 0);
+const avg = (xs: PlayerMatch[], f: (m: PlayerMatch) => unknown) => (xs.length ? sum(xs, f) / xs.length : NaN);
 
-/** Aggregated numbers over a set of matches. Ratios are weighted by rounds/kills, not averaged per match. */
-export function summarize(ms: PlayerMatch[]) {
+/**
+ * Totals and averages over a set of matches. Ratios are formed from totals
+ * (e.g. total_damage / rounds_count), the same way Leetify forms them per match.
+ * Units follow the API: shares are fractions (0.43), reaction time is seconds.
+ */
+export function aggregate(ms: PlayerMatch[]) {
   const rounds = sum(ms, (m) => m.me.rounds_count);
   const kills = sum(ms, (m) => m.me.total_kills);
   const deaths = sum(ms, (m) => m.me.total_deaths);
+  const hs = sum(ms, (m) => m.me.total_hs_kills);
   const wins = ms.filter((m) => m.outcome === "win").length;
   const losses = ms.filter((m) => m.outcome === "loss").length;
   return {
+    note: COMPUTED_NOTE,
     matches: ms.length,
     wins,
     losses,
     ties: ms.length - wins - losses,
-    win_rate_percent: round((wins / ms.length) * 100, 1),
-    rounds,
-    adr: round(sum(ms, (m) => m.me.total_damage) / rounds, 1),
-    kills,
-    deaths,
-    assists: sum(ms, (m) => m.me.total_assists),
-    kd_ratio: round(deaths ? kills / deaths : kills),
-    kills_per_round: round(kills / rounds),
-    headshot_kill_percent: round((sum(ms, (m) => m.me.total_hs_kills) / kills) * 100, 1),
-    avg_leetify_rating: round(avg(ms, (m) => m.me.leetify_rating), 4),
-    avg_ct_leetify_rating: round(avg(ms, (m) => m.me.ct_leetify_rating), 4),
-    avg_t_leetify_rating: round(avg(ms, (m) => m.me.t_leetify_rating), 4),
-    // Per-match accuracy values are fractions (0.43), unlike the profile's percentages.
-    avg_accuracy_enemy_spotted_percent: round(avg(ms, (m) => Number(m.me.accuracy_enemy_spotted) * 100), 1),
-    avg_head_accuracy_percent: round(avg(ms, (m) => Number(m.me.accuracy_head) * 100), 1),
-    avg_reaction_time_ms: round(avg(ms, (m) => Number(m.me.reaction_time) * 1000), 0),
-    avg_preaim_degrees: round(avg(ms, (m) => Number(m.me.preaim)), 1),
-    multi_kills: {
-      "3k": sum(ms, (m) => m.me.multi3k),
-      "4k": sum(ms, (m) => m.me.multi4k),
-      "5k": sum(ms, (m) => m.me.multi5k),
-    },
+    win_share: round(wins / ms.length),
+    rounds_count: rounds,
+    total_damage: sum(ms, (m) => m.me.total_damage),
+    dpr: round(sum(ms, (m) => m.me.total_damage) / rounds, 2),
+    total_kills: kills,
+    total_deaths: deaths,
+    total_assists: sum(ms, (m) => m.me.total_assists),
+    kd_ratio: round(deaths ? kills / deaths : kills, 2),
+    total_hs_kills: hs,
+    hs_kill_share: round(kills ? hs / kills : 0),
+    avg_leetify_rating: round(avg(ms, (m) => m.me.leetify_rating)),
+    avg_ct_leetify_rating: round(avg(ms, (m) => m.me.ct_leetify_rating)),
+    avg_t_leetify_rating: round(avg(ms, (m) => m.me.t_leetify_rating)),
+    avg_accuracy_enemy_spotted: round(avg(ms, (m) => m.me.accuracy_enemy_spotted)),
+    avg_accuracy_head: round(avg(ms, (m) => m.me.accuracy_head)),
+    avg_reaction_time: round(avg(ms, (m) => m.me.reaction_time)),
+    avg_preaim: round(avg(ms, (m) => m.me.preaim), 2),
+    multi3k: sum(ms, (m) => m.me.multi3k),
+    multi4k: sum(ms, (m) => m.me.multi4k),
+    multi5k: sum(ms, (m) => m.me.multi5k),
     mvps: sum(ms, (m) => m.me.mvps),
   };
 }
 
+/** Per-map aggregates (computed), most played first. */
 export function byMap(ms: PlayerMatch[]) {
   const groups = new Map<string, PlayerMatch[]>();
   for (const m of ms) groups.set(m.match.map_name, [...(groups.get(m.match.map_name) ?? []), m]);
   return [...groups.entries()]
-    .map(([map, list]) => {
-      const s = summarize(list);
+    .map(([map_name, list]) => {
+      const a = aggregate(list);
       return {
-        map,
-        matches: s.matches,
-        wins: s.wins,
-        losses: s.losses,
-        ties: s.ties,
-        win_rate_percent: s.win_rate_percent,
-        adr: s.adr,
-        kd_ratio: s.kd_ratio,
-        headshot_kill_percent: s.headshot_kill_percent,
-        avg_leetify_rating: s.avg_leetify_rating,
+        map_name,
+        matches: a.matches,
+        wins: a.wins,
+        losses: a.losses,
+        ties: a.ties,
+        win_share: a.win_share,
+        dpr: a.dpr,
+        kd_ratio: a.kd_ratio,
+        hs_kill_share: a.hs_kill_share,
+        avg_leetify_rating: a.avg_leetify_rating,
       };
     })
     .sort((a, b) => b.matches - a.matches);
 }
 
-/** One-line view of a match for lists. */
+/** One match from the player's view: Leetify's values unchanged, plus the result read from team_scores. */
 export function matchLine(m: PlayerMatch) {
+  const s = m.me;
   return {
     game_id: m.match.id,
     finished_at: m.match.finished_at,
     data_source: m.match.data_source,
-    map: m.match.map_name,
+    map_name: m.match.map_name,
     outcome: m.outcome,
-    score: `${m.myScore}:${m.enemyScore}`,
-    kills: m.me.total_kills,
-    deaths: m.me.total_deaths,
-    assists: m.me.total_assists,
-    adr: round(m.me.dpr, 1),
-    headshot_kill_percent: round(m.me.total_kills ? (m.me.total_hs_kills / m.me.total_kills) * 100 : 0, 1),
-    leetify_rating: round(m.me.leetify_rating, 4),
+    team_score: m.myScore,
+    enemy_score: m.enemyScore,
+    total_kills: s.total_kills,
+    total_deaths: s.total_deaths,
+    total_assists: s.total_assists,
+    kd_ratio: s.kd_ratio,
+    dpr: s.dpr,
+    total_hs_kills: s.total_hs_kills,
+    accuracy_head: s.accuracy_head,
+    leetify_rating: s.leetify_rating,
+    ct_leetify_rating: s.ct_leetify_rating,
+    t_leetify_rating: s.t_leetify_rating,
   };
 }
 
-/** Scoreboard of a whole match, grouped by team. */
+/** Scoreboard of a whole match, grouped by team. Values unchanged from Leetify. */
 export function scoreboard(match: Match) {
   const teams = [...new Set(match.stats.map((s) => s.initial_team_number))].sort();
   return {
@@ -118,7 +140,7 @@ export function scoreboard(match: Match) {
     finished_at: match.finished_at,
     data_source: match.data_source,
     data_source_match_id: match.data_source_match_id,
-    map: match.map_name,
+    map_name: match.map_name,
     has_banned_player: match.has_banned_player,
     replay_url: match.replay_url,
     teams: teams.map((team) => ({
@@ -130,12 +152,13 @@ export function scoreboard(match: Match) {
         .map((s) => ({
           steam64_id: s.steam64_id,
           name: s.name,
-          kills: s.total_kills,
-          deaths: s.total_deaths,
-          assists: s.total_assists,
-          adr: round(s.dpr, 1),
-          headshot_kill_percent: round(s.total_kills ? (s.total_hs_kills / s.total_kills) * 100 : 0, 1),
-          leetify_rating: round(s.leetify_rating, 4),
+          total_kills: s.total_kills,
+          total_deaths: s.total_deaths,
+          total_assists: s.total_assists,
+          kd_ratio: s.kd_ratio,
+          dpr: s.dpr,
+          total_hs_kills: s.total_hs_kills,
+          leetify_rating: s.leetify_rating,
           mvps: s.mvps,
         })),
     })),

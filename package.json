@@ -1,10 +1,10 @@
 {
-  "name": "leetify-mcp",
+  "name": "cs-stats-mcp",
   "version": "0.1.0",
-  "description": "MCP server for the Leetify public CS2 API: profiles, ranks, ratings, match history, ADR, K/D and more for AI assistants.",
+  "description": "MCP server for Counter-Strike 2 stats (profiles, ranks, ratings, match history). Data Provided by Leetify.",
   "type": "module",
   "bin": {
-    "leetify-mcp": "dist/index.js"
+    "cs-stats-mcp": "dist/index.js"
   },
   "main": "dist/index.js",
   "files": [
@@ -30,7 +30,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TheDanniCraft/leetify-mcp.git"
+    "url": "git+https://github.com/TheDanniCraft/cs-stats-mcp.git"
   },
   "license": "MIT",
   "engines": {
