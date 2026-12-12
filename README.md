@@ -3,7 +3,7 @@
 An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leetify.com) public CS2 API. Ask your AI assistant things like *"What was my ADR over the last 10 games?"*, *"What's my best map?"* or *"Compare me with my duo partner"*.
 
 - **24 tools on the official API**: one per Leetify endpoint for complete data, plus small focused tools (`get_adr`, `get_kd`, `get_map_stats`, `get_aim_stats`, …) that answer the usual questions in a few hundred tokens.
-- **26 more, opt-in, on Leetify's internal API** (unofficial, see [below](#unofficial-tools-opt-in)): best ranks of all time, crosshair placement vs. average, win chances and premades per match, clutches, opening duels, HLTV rating, highlights, leaderboards, quarterly progress reports and annual recaps and, with a Leetify login on your personal instance, the app's filters (CT/T, economy, played with, labels…), spray control against the ideal path, period comparisons, per-weapon aim, bombsite and flash stats, clubs, focus areas, personal bests, play sessions and squad awards.
+- **25 more, opt-in, on Leetify's internal API** (unofficial, see [below](#unofficial-tools-opt-in)): best ranks of all time, crosshair placement vs. average, win chances and premades per match, clutches, opening duels, HLTV rating, highlights, leaderboards, quarterly progress reports and annual recaps and, with a Leetify login on your personal instance, the app's filters (CT/T, economy, played with, labels…), spray control against the ideal path, period comparisons, per-weapon aim, bombsite and flash stats, clubs, focus areas, personal bests, and play sessions.
 - **No modes to pick**: set your key and Steam64 ID and it's yours; set only a key for a team or friend group sharing one instance; set neither for an open endpoint where everyone brings their own key. Without a configured player, each user says who they are once per session with `set_context`.
 - **stdio and HTTP**: run it locally via `npx`, or self-host it as a Streamable HTTP endpoint (Docker, Coolify, MetaMCP…).
 
@@ -163,7 +163,7 @@ They are **off by default**. Turned off, they are still listed (marked "turned o
 | `get_premier_leaderboard` | Valve's official Premier leaderboard (worldwide or per region), or Leetify's top 50. |
 | `get_progress_reports` | Which quarterly progress reports and annual recaps Leetify has for the player. |
 | `get_progress_report` | A quarterly report: matches and win/loss vs the previous quarter, rank progression per mode, skill identity, biggest stat changes, maps, friends, top highlights. |
-| `get_annual_recap` | Leetify's yearly recap (newest by default): activity, players met, best ranks of the year, highlights, friends; chat words only for your own or a public recap. |
+| `get_annual_recap` | The stats part of Leetify's yearly recap (newest by default): matches, kills, clutches, opening duels, weapons, utility, ranks, maps. Leetify changes the layout every year, so the sections are passed on as they come; chat, achievements, awards and the like are left out. |
 
 They also extend existing tools: `get_ranks` fills ranks the public API leaves empty (also beyond the last 100 matches), takes FACEIT level and Elo from Leetify's fresher data, and adds `best_all_time` (peak rank per mode); `get_ratings` adds utility quality and quantity; `get_rank_history` adds the rank change of every match.
 
@@ -187,7 +187,6 @@ All stats tools below take the app's filters: `side` (CT/T), `economy` (pistol, 
 | `search_players` | Find players by name, as in the app's search bar. |
 | `get_account_match_history` | The app's match list (about 120 matches) with rank changes and HLTV rating. |
 | `get_sessions` | Your play sessions (matches played back to back): duration, wins/losses, the matches, and the rank change and rating of everyone in the session. |
-| `get_squad_awards` | The squad awards of your annual recap: votes your friends gave you per category. |
 
 Looking at other players' filtered stats is a Leetify Pro feature ("spectating") and isn't supported.
 

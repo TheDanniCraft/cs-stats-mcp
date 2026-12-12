@@ -319,7 +319,6 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     }
     throw e;
   };
-  const isMe = async (id: string) => (await h.resolve().then(h.steam64Of).catch(() => undefined)) === id;
 
   tool(
     "get_progress_reports",
@@ -377,8 +376,8 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     "unofficial",
     {
       title: "Get annual recap",
-      summary: "A player's Leetify year in review (like a \"Wrapped\"): matches and results, monthly activity, kills, clutches, opening duels, multi-kills, weapon and play-style breakdown, utility thrown and wasted, time spent blinded, best ranks, top maps, highlights, achievements, friends, players met, chat, and the comparison with the year before.",
-      details: "Percentile fields (0.95 = more than 95% of players) and *AvgUser fields compare the player with the average Leetify user. Best ranks are summarized (latest, best, first and lowest of the year) instead of the full per-match list. Chat words are only included if the player made their recap public, or for the configured player. Ratings are raw (Leetify Rating ×100 with a sign), aim/utility are 0-100 scores, hoursSpentDead is hours, durations in seconds.",
+      summary: "The stats of a player's Leetify year in review (like a \"Wrapped\"): matches and results, activity, kills, clutches, opening duels, multi-kills, weapons, utility, time blinded, ranks, maps and, depending on the year, the comparison with the year before.",
+      details: "Only the stats sections: Leetify changes the recap's layout every year (sections are named differently in each year), so read the section names as they come. Fun extras of the recap page (chat, favorite color, achievements, highlights, friends, awards) are left out; get_highlights and get_all_time_teammates cover highlights and friends. Percentile fields (0.95 = more than 95% of players) and *AvgUser fields compare the player with the average Leetify user. Per-match rank lists are summarized (first, last, lowest, highest). Ratings are raw (Leetify Rating ×100), aim/utility 0-100 scores, durations in seconds unless the field says hours.",
       inputSchema: {
         year: z.number().int().min(2023).optional().describe("Year (default: the newest recap there is)."),
         player: h.player,
@@ -388,19 +387,9 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       const id = await steam64(player);
       const y = year ?? (await reportsOf(id)).find((r) => r.quarter === "annual")?.year;
       if (!y) throw new LeetifyError("Leetify has no annual recap for this player yet.");
-      const r = await internal!.progressReport(id, y, "annual").catch(notShared);
-      const { activityEncounteredPlayers: met, activityChat: chat, bestsBestRanks: ranks, bestsHighlights: hl, friends, ...rest } = r;
-      const { steam64IdSubset: _ids, ...encountered } = met ?? {};
-      const showChat = chat && (chat.isPublic || (await isMe(id)));
-      return {
-        year: y,
-        ...rest,
-        activityEncounteredPlayers: encountered,
-        activityChat: showChat ? chat : chat ? { isPublic: false, totalCount: chat.totalCount, note: "Chat details are private." } : null,
-        bestsBestRanks: (ranks?.ranks ?? []).map(({ values, ...k }: Json) => ({ ...k, ...rankSeries(values) })),
-        bestsHighlights: (hl?.highlights ?? []).map(noAvatar),
-        friends: (friends?.friends ?? []).map(noAvatar),
-      };
+      const r: Json = await internal!.progressReport(id, y, "annual").catch(notShared);
+      const stats = Object.fromEntries(Object.entries(r).filter(([k]) => !NOT_STATS.test(k)).map(([k, v]) => [k, statsOnly(v)]));
+      return { year: y, ...stats };
     },
   );
 
@@ -856,24 +845,6 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
   );
 
   tool(
-    "get_squad_awards",
-    "login",
-    {
-      title: "Get squad awards",
-      summary: "The squad awards of the annual recap: friends vote who of the squad had the best aim, most team kills, most team flashes, best clutch and match win rate, best utility. Shows the votes and what the player received.",
-      details: "Category names are Leetify's (max_aim_rating, max_team_flashes …).",
-      inputSchema: { year: z.number().int().min(2023).optional().describe("Year (default: the newest recap).") },
-    },
-    async ({ year }) => {
-      const id = await steam64(undefined);
-      const y = year ?? (await reportsOf(id)).find((r) => r.quarter === "annual")?.year;
-      if (!y) throw new LeetifyError("Leetify has no annual recap for this player yet.");
-      const a = await internal!.squadAwards(id, y);
-      return { year: y, voteCounts: a.voteCounts, votes: a.votes, ownVotes: a.ownVotes, received: a.ownReceivedVotes };
-    },
-  );
-
-  tool(
     "search_players",
     "login",
     {
@@ -910,6 +881,24 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
 // ── Shaping helpers ──────────────────────────────────────────────────────────
 
 /** Drops avatar and image URLs, which only cost tokens. */
+/** Recap sections that aren't stats (and change from year to year): left out of get_annual_recap. */
+const NOT_STATS = /chat|color|friend|achievement|highlight|getleetify|award|squad/i;
+/** Fields of a recap that are lists of IDs, per-match timestamps or pictures. */
+const NOT_STATS_FIELD = /gameids$|^gameid$|steam64idsubset|^steam64id$|avatar|^timestamps$/i;
+
+/** A recap section without ID lists and pictures, with per-match rank lists ("values") summarized. */
+function statsOnly(v: Json): Json {
+  if (Array.isArray(v)) return v.map(statsOnly);
+  if (!v || typeof v !== "object") return v;
+  const out: Json = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (NOT_STATS_FIELD.test(k)) continue;
+    if (k === "values" && Array.isArray(x) && x.every((n) => typeof n === "number")) Object.assign(out, rankSeries(x as number[]));
+    else out[k] = statsOnly(x as Json);
+  }
+  return out;
+}
+
 function noAvatar(o: Json) {
   if (!o || typeof o !== "object") return o;
   const { steamAvatarUrl: _a, avatarUrl: _b, ...rest } = o;

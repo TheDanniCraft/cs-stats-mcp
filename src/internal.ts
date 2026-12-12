@@ -101,11 +101,6 @@ export class InternalClient {
     return this.get("/sessions/individual", undefined, true);
   }
 
-  /** Votes of the annual recap's squad awards. */
-  squadAwards(steam64: string, year: number): Promise<Json> {
-    return this.get(`/progress-report/${year}/annual/${steam64}/squad-awards`, undefined, true);
-  }
-
   myself(): Promise<Json> {
     return this.get("/myself", undefined, true);
   }

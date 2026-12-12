@@ -58,7 +58,7 @@ const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_rec
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
   "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_flash_stats", "get_personal_bests",
-  "get_sessions", "get_squad_awards",
+  "get_sessions",
 ];
 
 describe("turned off", () => {
@@ -194,14 +194,15 @@ describe("unofficial, no login", () => {
     assert.match(await callError(c, "get_progress_report", { year: 2024, quarter: "q1" }), /hasn't made it public/);
   });
 
-  test("annual recap: newest by default, ranks summarized, IDs dropped, own chat shown", async () => {
+  test("annual recap: newest by default, only the stats sections", async () => {
     const r = await call(await connect("on"), "get_annual_recap");
     assert.equal(r.year, 2025);
-    assert.deepEqual(r.bestsBestRanks[0], { dataSource: "matchmaking", maxRank: 16000, ranked_matches: 3, first: 9000, last: 12000, lowest: 9000, highest: 16000 });
-    assert.equal(r.activityEncounteredPlayers.steam64IdSubset, undefined);
-    assert.equal(r.activityChat.words[0].word, "nice"); // the configured player's own recap
-    const other = await call(await connect("on", { defaultPlayer: OTHER }), "get_annual_recap", { player: ME });
-    assert.equal(other.activityChat.words, undefined); // someone else's private chat stays private
+    assert.deepEqual(r.bestsBestRanks.ranks[0], { dataSource: "matchmaking", maxRank: 16000, ranked_matches: 3, first: 9000, last: 12000, lowest: 9000, highest: 16000 });
+    assert.deepEqual(r.activityImpact, { adr: 80.5, totalKills: 9000 });
+    assert.deepEqual(r.activityEncounteredPlayers, { uniquePlayers: 500 });
+    assert.deepEqual(r.players, { uniquePlayers: 500 });
+    assert.deepEqual(r.meta, { name: "Test Player", matchesPlayed: 500 });
+    for (const gone of ["activityChat", "activityFavoriteColor", "bestsAchievements", "bestsHighlights", "friends"]) assert.equal(r[gone], undefined, gone);
   });
 
   test("a Leetify error comes back as a tool error", async () => {
@@ -270,7 +271,7 @@ describe("unofficial, with login", () => {
     assert.equal(f.matches, 2);
   });
 
-  test("get_sessions and get_squad_awards", async () => {
+  test("get_sessions", async () => {
     const c = await connect("login");
     const ss = await call(c, "get_sessions", { sessions: 1 });
     assert.equal(ss.length, 1);
@@ -278,9 +279,6 @@ describe("unofficial, with login", () => {
     assert.equal(ss[0].matches[0].collectibleAchievements, undefined);
     assert.deepEqual(ss[0].players[0].totalLeetifyRating, { value: 0.04, avg: 0.01 });
     assert.equal(ss[0].players[0].steamAvatarUrl, undefined);
-    const aw = await call(c, "get_squad_awards");
-    assert.equal(aw.year, 2025);
-    assert.equal(aw.voteCounts.max_aim_rating[ME], 2);
   });
 
   test("get_personal_bests and label filters", async () => {

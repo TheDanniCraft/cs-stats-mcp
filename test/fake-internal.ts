@@ -90,7 +90,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const p = url.pathname.replace(/^\/api/, "");
     const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
-    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/|progress-report\/\d+\/annual\/\d+\/squad-awards)/.test(p);
+    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/)/.test(p);
     if (needsLogin && !loggedIn) return send(401, "Unauthorized");
 
     if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
@@ -139,7 +139,11 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     }
     if (p === `/progress-report/2025/annual/${ME}`) {
       return send(200, {
-        meta: { name: "Test Player" },
+        meta: { name: "Test Player", steam64Id: ME, matchesPlayed: 500 },
+        activityFavoriteColor: { byColor: { blue: 3 } },
+        bestsAchievements: { rarestAchievement: "x" },
+        players: { uniquePlayers: 500, leetifyUsersGameIds: [GAME] },
+        activityImpact: { adr: 80.5, totalKills: 9000 },
         activityChat: { isPublic: false, totalCount: 3, words: [{ word: "nice", count: 3 }] },
         activityEncounteredPlayers: { uniquePlayers: 500, steam64IdSubset: [OTHER] },
         bestsBestRanks: { ranks: [{ dataSource: "matchmaking", maxRank: 16000, values: [0, 9000, 16000, 0, 12000] }] },
@@ -150,7 +154,6 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === "/sessions/individual") {
       return send(200, { sessions: [{ startedAt: "2026-01-01T19:00:00.000Z", duration: 3600, dataSource: "matchmaking", matchResults: { win: 1, loss: 0, tie: 0 }, games: [{ id: GAME, mapName: "de_mirage", score: [13, 11], playerStats: [{ hltvRating: 1.2, collectibleAchievements: {} }] }], players: [{ name: "Test Player", steam64Id: ME, rank: 13000, rankChange: 120, totalLeetifyRating: { value: 0.04, avg: 0.01 }, steamAvatarUrl: "x" }], highlights: [] }, { startedAt: "2025-12-30T19:00:00.000Z", games: [], players: [] }] });
     }
-    if (p === `/progress-report/2025/annual/${ME}/squad-awards`) return send(200, { voteCounts: { max_aim_rating: { [ME]: 2 } }, votes: {}, ownVotes: {}, ownReceivedVotes: [] });
     if (p === "/v2/aim/by-periods") {
       const g = (aim: number, reactionTime: number) => ({ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", playerStats: { aimRating: aim, reactionTime } });
       return send(200, {
