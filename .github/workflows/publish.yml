@@ -1,14 +1,12 @@
 name: Publish to npm
 
-# Runs when a GitHub release is published (the release tag must match the
-# version in package.json, e.g. tag v0.1.0 for version 0.1.0), or by hand.
-# The version is staged on npm and published once approved on npmjs.com.
+# Runs only when a GitHub release is published (the release tag must match the
+# version in package.json, e.g. tag v0.1.0 for version 0.1.0), so every npm
+# version has a GitHub release. The version is staged on npm and published once
+# approved on npmjs.com.
 on:
   release:
     types: [published]
-  # Or start it by hand (Actions → Publish to npm → Run workflow) to publish
-  # the version currently in package.json on master.
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,7 +24,6 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false # never use caching in release builds
       - name: Check tag matches package.json
-        if: github.event_name == 'release'
         run: |
           version=$(node -p "require('./package.json').version")
           if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
