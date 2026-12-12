@@ -253,7 +253,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get ranks",
       description:
-        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). null or 0 means no rank this season (not played yet or expired); past-season ranks are not in the API.`,
+        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). null or 0 means no current rank (not played this season, or expired). "last_seen" then gives the newest rank per mode found in the player's last 100 matches, with its date: present it as the last known rank, not as the current one. Older ranks are not in the API.`,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -265,7 +265,27 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
         steam64_id: p.steam64_id,
         ...rest,
         competitive: (competitive ?? []).filter((c) => c.rank > 0),
+        last_seen: lastSeenRanks(p.recent_matches ?? []),
       };
+    }),
+  );
+
+  server.registerTool(
+    "get_rank_history",
+    {
+      title: "Get rank history",
+      description:
+        "The rank a player had in each of their last 100 matches (from the profile's recent matches), newest first, for Premier (CS Rating), Competitive (skill group of that map) and Wingman (skill group). Use it for rank progression or the last known rank when the current one has expired. Matches without a rank (0) are left out. Ranks older than these 100 matches are not available in the API.",
+      inputSchema: { player, mode: z.enum(["premier", "competitive", "wingman"]).optional().describe("Only this mode.") },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    handle(async ({ player, mode }) => {
+      const p = await client.getProfile(await resolve(player));
+      const history = (p.recent_matches ?? [])
+        .map((m) => ({ mode: RANK_TYPES[String(m.rank_type)], finished_at: m.finished_at, map_name: m.map_name, rank: m.rank, outcome: m.outcome }))
+        .filter((m) => m.mode && m.rank > 0 && (!mode || m.mode === mode))
+        .sort((a, b) => b.finished_at.localeCompare(a.finished_at));
+      return { name: p.name, steam64_id: p.steam64_id, matches_with_rank: history.length, history };
     }),
   );
 
@@ -473,6 +493,19 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       );
     }),
   );
+}
+
+/** rank_type values seen in Leetify's recent matches. */
+const RANK_TYPES: Record<string, "premier" | "competitive" | "wingman"> = { "11": "premier", "12": "competitive", "7": "wingman" };
+
+/** Newest non-zero rank per mode in the profile's recent matches. */
+function lastSeenRanks(recent: { rank_type: number | string; rank: number; finished_at: string; map_name: string }[]) {
+  const out: Record<string, { rank: number; finished_at: string; map_name: string }> = {};
+  for (const m of [...recent].sort((a, b) => b.finished_at.localeCompare(a.finished_at))) {
+    const mode = RANK_TYPES[String(m.rank_type)];
+    if (mode && m.rank > 0 && !out[mode]) out[mode] = { rank: m.rank, finished_at: m.finished_at, map_name: m.map_name };
+  }
+  return out;
 }
 
 function normalizeMap(m: string): string {

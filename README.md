@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leetify.com) public CS2 API. Ask your AI assistant things like *"What was my ADR over the last 10 games?"*, *"What's my best map?"* or *"Compare me with my duo partner"*.
 
-- **18 tools**: one per Leetify endpoint for complete data, plus small focused tools (`get_adr`, `get_kd`, `get_map_stats`, …) that answer the usual questions in a few hundred tokens.
+- **19 tools**: one per Leetify endpoint for complete data, plus small focused tools (`get_adr`, `get_kd`, `get_map_stats`, …) that answer the usual questions in a few hundred tokens.
 - **Single-user mode**: your key and your Steam64 ID live in the server config; every tool defaults to you, and you can still look up anyone else (or restrict it to yourself).
 - **Multi-user mode**: a shared instance without a "me": every lookup names its player, and users can bring their own Leetify key.
 - **stdio and HTTP**: run it locally via `npx`, or self-host it as a Streamable HTTP endpoint (Docker, Coolify, MetaMCP…).
@@ -119,7 +119,8 @@ Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leeti
 | `get_win_rate` | Result of each match, plus computed wins, losses and win share. |
 | `get_leetify_rating` | Leetify Rating per match (CT and T side too), plus the round-weighted rating over all listed matches. |
 | `get_ratings` | Aim, positioning, utility, clutch, opening ratings. |
-| `get_ranks` | Premier, FACEIT, Wingman, Renown, Competitive per map. |
+| `get_ranks` | Premier, FACEIT, Wingman, Renown, Competitive per map, plus the last rank seen per mode when the current one has expired. |
+| `get_rank_history` | Rank in each of the last 100 matches (Premier CS Rating, Competitive and Wingman skill groups). |
 | `get_lifetime_stats` | Leetify's long-term averages (reaction time, preaim, spray, counter-strafing, utility, trades…). |
 | `get_stats_summary` | Computed recent form in one call: all of the above plus a per-map breakdown. |
 | `get_map_stats` | Computed per-map breakdown: matches, win share, dpr, K/D, headshot share, Leetify Rating. |
@@ -136,6 +137,7 @@ Leetify's guidelines forbid renaming, rescaling or recalculating their metrics, 
 - The server instructions and tool descriptions tell the assistant how to read and display each unit (e.g. `winrate: 0.39` → "39%", per-match `leetify_rating: 0.166` → "+16.60", `reaction_time_ms` → "Time to Damage", skill group 9 → "Gold Nova III"), so answers look like the Leetify app while the data stays untouched.
 - Every tool result ends with "Data Provided by Leetify" and a "View on Leetify" link to the profile or match. The server instructions ask the assistant to keep that credit and Leetify's metric names and scales.
 - Per-match data covers a player's **last 100 matches**. Lifetime numbers come from the profile.
+- The public API only returns **current-season ranks**; expired or not-yet-played ranks come back empty. The server then falls back to the newest rank in the last 100 matches (`last_seen`, with date). Older ranks (previous seasons, long-expired Wingman, FACEIT before a reset) are only in Leetify's own rank history, which the public API does not expose.
 - Other players can only be looked up if their Leetify privacy settings allow it.
 
 ## Development
