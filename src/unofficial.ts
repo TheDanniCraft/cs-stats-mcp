@@ -27,7 +27,20 @@ const gameId = z.string().describe("Leetify game ID (UUID), e.g. a game_id from 
 
 export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: Helpers) {
   const internal = ctx.internal;
-  const login = !!internal?.hasSession;
+  // The login tools show one account's private data: only on a personal instance, whose
+  // configured player is that account.
+  const login = !!internal?.hasSession && !!ctx.defaultPlayer;
+  let account: Promise<void> | undefined;
+  const checkAccount = () =>
+    (account ??= (async () => {
+      const [me, mine] = await Promise.all([internal!.myself(), h.resolve().then(h.steam64Of)]);
+      if (me.steam64Id !== mine) {
+        throw new LeetifyError("LEETIFY_SESSION_TOKEN belongs to a different Leetify account than LEETIFY_STEAM64_ID. The login tools only run when both are the same player.");
+      }
+    })().catch((e) => {
+      account = undefined;
+      throw e;
+    }));
 
   /** Registers a tool, or, when its feature is off, a stub that explains how to turn it on. */
   function tool<S extends ZodRawShape>(
@@ -40,7 +53,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     const on = needs === "login" ? login : !!internal;
     const annotations = { readOnlyHint: true, openWorldHint: true };
     if (!on) {
-      const how = needs === "login" ? "LEETIFY_UNOFFICIAL=true and LEETIFY_SESSION_TOKEN" : "LEETIFY_UNOFFICIAL=true";
+      const how = needs === "login" ? "a personal instance with LEETIFY_STEAM64_ID, LEETIFY_UNOFFICIAL=true and LEETIFY_SESSION_TOKEN" : "LEETIFY_UNOFFICIAL=true";
       server.registerTool(
         name,
         { title: `${meta.title} (off)`, description: `Turned off on this server (needs ${how}). ${meta.summary} Calling it explains how to turn it on.`, annotations },
@@ -48,12 +61,13 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       );
       return;
     }
-    const tag = needs === "login" ? "Unofficial, uses the server's Leetify login (always that account's own data)." : "Unofficial (Leetify's internal API).";
+    const tag = needs === "login" ? "Unofficial, uses the server's Leetify login: always the configured player's own data." : "Unofficial (Leetify's internal API).";
+    const guarded = needs === "login" ? async (args: unknown) => (await checkAccount(), run(args)) : run;
     server.registerTool(
       name,
       { title: meta.title, description: `${meta.summary} ${meta.details} ${tag}`, inputSchema: meta.inputSchema, annotations },
       // The schema is generic here, so the SDK can't infer the argument types.
-      handle(run) as never,
+      handle(guarded) as never,
     );
   }
 
@@ -301,8 +315,9 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     data_sources: many('Only these platforms, e.g. ["matchmaking"] (Premier), ["faceit"], ["matchmaking_competitive"].'),
     maps: many('Only these maps, e.g. ["de_mirage"].'),
     played_with: many("Only matches played together with these players (Steam64 IDs or profile links; see available.friends of get_filtered_stats)."),
+    labels: many("Only matches with these labels the user gave them in the Leetify app (names or IDs; see available.labels of get_filtered_stats)."),
   };
-  type Filters = { side?: "ct" | "t"; economy?: keyof typeof ROUND_ECONOMY; data_sources?: string[]; maps?: string[]; played_with?: string[] };
+  type Filters = { side?: "ct" | "t"; economy?: keyof typeof ROUND_ECONOMY; data_sources?: string[]; maps?: string[]; played_with?: string[]; labels?: string[] };
   async function filterParams(f: Filters): Promise<URLSearchParams> {
     const q = new URLSearchParams();
     if (f.side) q.set("side", String(SIDE[f.side]));
@@ -310,9 +325,17 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     for (const d of f.data_sources ?? []) q.append("dataSources", d.trim().toLowerCase());
     for (const m of f.maps ?? []) q.append("maps", /^[a-z]{2}_/.test(m.trim()) ? m.trim().toLowerCase() : `de_${m.trim().toLowerCase()}`);
     for (const p of f.played_with ?? []) q.append("friends", await steam64(p));
+    if (f.labels?.length) {
+      const known: Json[] = (await internal!.gameFilters()).availableLabels ?? [];
+      for (const l of f.labels) {
+        const hit = known.find((k) => k.id === l.trim() || String(k.name).toLowerCase() === l.trim().toLowerCase());
+        if (!hit) throw new LeetifyError(`No label "${l}". Labels of this account: ${known.map((k) => k.name).join(", ") || "none"}.`);
+        q.append("labels", hit.id);
+      }
+    }
     return q;
   }
-  const filtersUsed = (f: Filters) => Object.fromEntries(Object.entries({ side: f.side, economy: f.economy, data_sources: f.data_sources, maps: f.maps, played_with: f.played_with }).filter(([, v]) => v !== undefined));
+  const filtersUsed = (f: Filters) => Object.fromEntries(Object.entries({ side: f.side, economy: f.economy, data_sources: f.data_sources, maps: f.maps, played_with: f.played_with, labels: f.labels }).filter(([, v]) => v !== undefined));
 
   tool(
     "get_filtered_stats",
@@ -326,8 +349,8 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         include_games: z.boolean().optional().describe("Also list the stats of each match in the current period."),
       },
     },
-    async ({ side, economy, data_sources, maps, played_with, include_games }) => {
-      const q = await filterParams({ side, economy, data_sources, maps, played_with });
+    async ({ include_games, ...wanted }: Filters & { include_games?: boolean }) => {
+      const q = await filterParams(wanted);
       const [data, me] = await Promise.all([internal!.generalData(q), internal!.myself().catch(() => null)]);
       const period = (p: Json, range: Json, games: boolean) =>
         p && {
@@ -343,10 +366,10 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       const f = data.filters ?? {};
       return {
         account: me ? { steam64_id: me.steam64Id, name: me.steamNickname } : null,
-        filters: filtersUsed({ side, economy, data_sources, maps, played_with }),
+        filters: filtersUsed(wanted),
         current: period(data.generalData?.current, f.currentPeriod, !!include_games),
         previous: period(data.generalData?.previous, f.previousPeriod, false),
-        available: { friends: f.availableFriends, maps: f.availableMaps, data_sources: f.availableDataSources, earliest: f.earliestGameDate, latest: f.latestGameDate },
+        available: { friends: f.availableFriends, maps: f.availableMaps, data_sources: f.availableDataSources, labels: (f.availableLabels ?? []).map((l: Json) => l.name), earliest: f.earliestGameDate, latest: f.latestGameDate },
       };
     },
   );
@@ -447,6 +470,258 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
             .map((p: Json) => ({ steamNickname: p.steamNickname, steam64Id: p.steam64Id, leetifyRating: p.leetifyRating, ranks: ranked(p.ranks) })),
         },
         map_stats: maps ? mapStats : null,
+      };
+    },
+  );
+
+  const dateArg = (what: string) => z.string().optional().describe(`${what}, e.g. "2026-06-01".`);
+  const iso = (d: string, end: boolean) => {
+    const t = new Date(/T/.test(d) ? d : `${d}T${end ? "23:59:59.999" : "00:00:00.000"}Z`);
+    if (Number.isNaN(t.getTime())) throw new LeetifyError(`"${d}" is not a date.`);
+    return t.toISOString();
+  };
+  /** The JSON filter of the v2 aim/utility endpoints: two periods (Leetify's default: the last 30 matches and the 30 before), platforms. */
+  function periodFilter(a: { current_from?: string; current_to?: string; previous_from?: string; previous_to?: string; data_sources?: string[] }) {
+    const f: Record<string, unknown> = { isPeriodSetManually: false };
+    if (a.current_from || a.current_to || a.previous_from || a.previous_to) {
+      const now = new Date().toISOString();
+      f.isPeriodSetManually = true;
+      f.currentPeriod = { start: iso(a.current_from ?? "2012-01-01", false), end: a.current_to ? iso(a.current_to, true) : now };
+      if (a.previous_from || a.previous_to) f.previousPeriod = { start: iso(a.previous_from ?? "2012-01-01", false), end: iso(a.previous_to ?? a.current_from ?? now, true) };
+    }
+    if (a.data_sources?.length) f.dataSources = a.data_sources.map((d) => d.trim().toLowerCase());
+    return f;
+  }
+  const r4 = (n: number) => (Number.isFinite(n) ? Math.round(n * 10000) / 10000 : null);
+
+  tool(
+    "get_spray_control",
+    "login",
+    {
+      title: "Get spray control",
+      summary: "How well the player controls the recoil of the AK-47, M4A4 and M4A1-S: Leetify's ideal spray path per bullet next to the player's actual one, and how far they are apart.",
+      details:
+        'Per bullet, "weapon" is the ideal path (perfect recoil compensation) and "player" the player\'s average path, in the units of Leetify\'s spray chart; "deviation" is the distance between them. The closer the deviation is to 0, the better the spray follows the ideal path. "computed" (by this server) has the average deviation per phase of the spray (bullets 1-10, 11-20, 21-30) and relative_deviation, the total deviation divided by the total distance of the ideal path from the first bullet: as a rough guide, below 0.10 (10%) the spray stays close to the ideal path, above that it noticeably drifts away. Use the phases to say where it goes wrong (e.g. fine for the first bullets, pulling too far down or sideways later: compare playerX/playerY with weaponX/weaponY). Default period: Leetify\'s current period, as in the app.',
+      inputSchema: {
+        weapon: z.string().optional().describe('Only this weapon, e.g. "AK-47", "M4A4", "M4A1-S".'),
+        from: dateArg("Only matches from this date on"),
+        to: dateArg("Only matches up to this date"),
+        data_sources: many('Only these platforms, e.g. ["matchmaking"], ["faceit"].'),
+      },
+    },
+    async ({ weapon, from, to, data_sources }) => {
+      const data = await internal!.aimByPeriods(periodFilter({ current_from: from, current_to: to, data_sources }));
+      const want = weapon?.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const sprays = (data.playerSprays ?? []).filter((sp: Json) => !want || String(sp.weaponLabel).toLowerCase().replace(/[^a-z0-9]/g, "") === want || String(sp.weapon).toLowerCase().includes(want));
+      if (!sprays.length) throw new LeetifyError(`No spray data${weapon ? ` for ${weapon}` : ""} in this period. Leetify has it for: ${(data.playerSprays ?? []).map((sp: Json) => sp.weaponLabel).join(", ") || "no weapon"}.`);
+      return {
+        matches_in_period: data.currentPeriodGames?.length ?? null,
+        weapons: sprays.map((sp: Json) => {
+          const path = (sp.coords ?? []).map((c: Json, i: number) => ({
+            bullet: i + 1,
+            weaponX: r4(c.weaponX), weaponY: r4(c.weaponY), playerX: r4(c.playerX), playerY: r4(c.playerY),
+            deviation: r4(Math.hypot(c.playerX - c.weaponX, c.playerY - c.weaponY)),
+          }));
+          const mean = (xs: Json[]) => (xs.length ? r4(xs.reduce((a, p) => a + p.deviation, 0) / xs.length) : null);
+          // Deviation relative to how far the ideal path has moved from the first bullet.
+          const total = path.reduce((a: number, p: Json) => a + p.deviation, 0);
+          const ideal = path.reduce((a: number, p: Json) => a + Math.hypot(p.weaponX, p.weaponY), 0);
+          const worst = path.reduce((w: Json, p: Json) => (!w || p.deviation > w.deviation ? p : w), null);
+          return {
+            weapon: sp.weaponLabel,
+            bullets: path.length,
+            computed: {
+              note: COMPUTED_NOTE,
+              avg_deviation: mean(path),
+              by_phase: { "1-10": mean(path.slice(0, 10)), "11-20": mean(path.slice(10, 20)), "21-30": mean(path.slice(20, 30)) },
+              relative_deviation: ideal ? r4(total / ideal) : null,
+              worst_bullet: worst && { bullet: worst.bullet, deviation: worst.deviation },
+            },
+            path,
+          };
+        }),
+      };
+    },
+  );
+
+  const TREND_FIELDS = [
+    "aimRating", "preaim", "reactionTime", "timeToKill", "firstBulletAccuracy", "accuracyEnemySpotted", "accuracyHead", "sprayAccuracy",
+    "counterStrafingShotsGoodRatio", "wastedMagazineAmmoPct", "kast", "flashbangHitFoePerFlashbang", "flashbangHitFriendPerFlashbang",
+    "flashbangHitFoeAvgDuration", "flashbangLeadingToKill", "heFoesDamageAvg", "heFriendsDamageAvg", "utilityOnDeathAvg",
+    "totalGrenadesThrownPerRound", "smokeThrownCTGoodRatio",
+  ];
+
+  tool(
+    "get_period_comparison",
+    "login",
+    {
+      title: "Compare two periods (aim and utility)",
+      summary: "The player's aim and utility values in two periods side by side, with the change: aim rating, crosshair placement, Time to Damage, time to kill, first bullet and spray accuracy, counter-strafing, wasted ammo, KAST, flashes, HE damage, unused utility.",
+      details: `Default: Leetify's own current and previous period, as in the app. Give dates for any other periods (e.g. this month vs last month, or before vs after a settings change). The values are averages per match over each period, computed by this server from Leetify's per-match values; "change" is current minus previous. Units: this endpoint already sends display values: accuracies, firstBulletAccuracy, counterStrafingShotsGoodRatio, wastedMagazineAmmoPct, kast and flashbangLeadingToKill are percentages from 0 to 100; reactionTime ("Time to Damage") and timeToKill are milliseconds; preaim is degrees; aimRating is a 0-100 score; the flashbang*PerFlashbang values are per flashbang, flashbangHitFoeAvgDuration is seconds, he*DamageAvg is damage, utilityOnDeathAvg is money ($).`,
+      inputSchema: {
+        current_from: dateArg("Start of the current period"),
+        current_to: dateArg("End of the current period (default: today)"),
+        previous_from: dateArg("Start of the period to compare with"),
+        previous_to: dateArg("End of the period to compare with (default: the start of the current period)"),
+        data_sources: many('Only these platforms, e.g. ["matchmaking"], ["faceit"].'),
+      },
+    },
+    async (a) => {
+      const data = await internal!.aimByPeriods(periodFilter(a));
+      const avg = (games: Json[]) => {
+        const out: Record<string, number | null> = {};
+        for (const f of TREND_FIELDS) {
+          const xs = games.map((g) => g.playerStats?.[f]).filter((x): x is number => typeof x === "number");
+          out[f] = xs.length ? r4(xs.reduce((s, x) => s + x, 0) / xs.length) : null;
+        }
+        return out;
+      };
+      const cur = data.currentPeriodGames ?? [];
+      const prev = data.previousPeriodGames ?? [];
+      const c = avg(cur);
+      const p = avg(prev);
+      const range = (g: Json[]) => (g.length ? { matches: g.length, from: g[g.length - 1].finishedAt, to: g[0].finishedAt } : { matches: 0 });
+      return {
+        note: COMPUTED_NOTE,
+        current: { ...range(cur), averages: c },
+        previous: { ...range(prev), averages: p },
+        change: Object.fromEntries(TREND_FIELDS.map((f) => [f, c[f] != null && p[f] != null ? r4(c[f]! - p[f]!) : null])),
+      };
+    },
+  );
+
+  tool(
+    "get_weapon_stats",
+    "login",
+    {
+      title: "Get weapon stats",
+      summary: "Aim per weapon (AK-47, M4A4, M4A1-S, Galil, FAMAS…) over the player's last 100 matches: shots, accuracy, headshot accuracy, spray accuracy, counter-strafing, crosshair placement and Time to Damage per weapon.",
+      details: `Computed by this server from Leetify's per-match weapon stats (the data behind the focus areas): ratios from the totals, the other values weighted by shots at spotted enemies. ${INTERNAL_UNITS}`,
+      inputSchema: {},
+    },
+    async () => {
+      const games: Json[] = (await internal!.focusAreaHistory()).playerStats ?? [];
+      const by = new Map<string, Json[]>();
+      for (const g of games) for (const [w, st] of Object.entries(g.weaponStats ?? {})) by.set(w, [...(by.get(w) ?? []), st]);
+      const sum = (xs: Json[], f: string) => xs.reduce((a, x) => a + (Number(x[f]) || 0), 0);
+      const weighted = (xs: Json[], f: string) => {
+        const w = sum(xs, "shotsFiredEnemySpotted");
+        return w ? r4(xs.reduce((a, x) => a + (Number(x[f]) || 0) * (Number(x.shotsFiredEnemySpotted) || 0), 0) / w) : null;
+      };
+      return {
+        note: COMPUTED_NOTE,
+        matches: games.length,
+        from: games.at(-1)?.gameFinishedAt ?? null,
+        to: games[0]?.gameFinishedAt ?? null,
+        weapons: [...by.entries()]
+          .map(([weapon, xs]) => ({
+            weapon,
+            matches: xs.length,
+            shotsFired: sum(xs, "shotsFired"),
+            shotsHitFoe: sum(xs, "shotsHitFoe"),
+            accuracy: r4(sum(xs, "shotsHitFoe") / (sum(xs, "shotsFired") || NaN)),
+            accuracyEnemySpotted: r4(sum(xs, "shotsHitEnemySpotted") / (sum(xs, "shotsFiredEnemySpotted") || NaN)),
+            accuracyHead: weighted(xs, "accuracyHead"),
+            sprayAccuracy: weighted(xs, "sprayAccuracy"),
+            counterStrafingShotsGoodRatio: r4(sum(xs, "counterStrafingShotsGood") / (sum(xs, "counterStrafingShotsAll") || NaN)),
+            preaim: weighted(xs, "preaim"),
+            reactionTime: weighted(xs, "reactionTime"),
+          }))
+          .sort((a, b) => b.shotsFired - a.shotsFired),
+      };
+    },
+  );
+
+  const mapArg = z.string().describe('The map, e.g. "de_mirage" or "mirage".');
+  const mapName = (m: string) => (/^[a-z]{2}_/.test(m.trim().toLowerCase()) ? m.trim().toLowerCase() : `de_${m.trim().toLowerCase()}`);
+  const { maps: _noMaps, ...filtersWithoutMaps } = filterSchema;
+
+  tool(
+    "get_map_details",
+    "login",
+    {
+      title: "Get map details",
+      summary: "One map in depth: per bombsite how often the player's team took, held, retook and played after plant, and how often that worked; kills and deaths per side with the average distance to the enemy; win rates per side.",
+      details: `Bombsites are Leetify's site 0 and site 1 ("combined" is both); success is a 0-1 fraction. Distances are in game units (computed by this server from Leetify's kill and death positions). Takes the same filters as get_filtered_stats. ${INTERNAL_UNITS}`,
+      inputSchema: { map: mapArg, ...filtersWithoutMaps },
+    },
+    async ({ map, ...f }: Filters & { map: string }) => {
+      const name = mapName(map);
+      const q = await filterParams(f);
+      const [d, history] = await Promise.all([internal!.mapDetails(name, q), internal!.mapsHistory(q).catch(() => null)]);
+      const events = (list: Json[] | undefined) => {
+        const xs = list ?? [];
+        const dist = xs.map((e) => (e.position && e.enemyPosition ? Math.hypot(e.position.x - e.enemyPosition.x, e.position.y - e.enemyPosition.y, e.position.z - e.enemyPosition.z) : NaN)).filter(Number.isFinite);
+        const side = (t: number) => xs.filter((e) => e.teamNumber === t).length;
+        return { total: xs.length, as_t: side(2), as_ct: side(3), avg_distance_to_enemy: dist.length ? Math.round(dist.reduce((a, b) => a + b, 0) / dist.length) : null };
+      };
+      return {
+        map: name,
+        filters: filtersUsed(f),
+        overview: history?.allMapsWithPeriods?.find((m: Json) => m.mapName === name) ?? null,
+        bombsites: d.bombsiteAttempts ?? null,
+        computed: { note: COMPUTED_NOTE, kills: events(d.killEvents), deaths: events(d.deathEvents) },
+        period: d.filters?.currentPeriod ?? null,
+      };
+    },
+  );
+
+  tool(
+    "get_flash_stats",
+    "login",
+    {
+      title: "Get flash stats",
+      summary: "The player's flashbangs on one map: how many, how many blinded enemies or teammates, blind time, flash assists, after-plant flashes; and how often the player got blinded, by enemies and by teammates.",
+      details: `Computed by this server from Leetify's list of the player's flashes on that map. blind durations are seconds. Takes the same filters as get_filtered_stats.`,
+      inputSchema: { map: mapArg, ...filtersWithoutMaps },
+    },
+    async ({ map, ...f }: Filters & { map: string }) => {
+      const name = mapName(map);
+      const q = await filterParams(f);
+      const [thrown, blinded] = await Promise.all([internal!.flashes(name, q, false), internal!.flashes(name, q, true)]);
+      const fl: Json[] = thrown.flashes ?? [];
+      const bl: Json[] = blinded.blinded ?? [];
+      const n = (xs: Json[], fn: (x: Json) => number) => xs.reduce((a, x) => a + (Number(fn(x)) || 0), 0);
+      const hit = fl.filter((x) => x.hitFoe > 0);
+      const byEnemy = bl.filter((b) => b.grenadeFlash && b.grenadeFlash.teamNumber !== b.teamNumber);
+      return {
+        map: name,
+        filters: filtersUsed(f),
+        note: COMPUTED_NOTE,
+        matches: new Set(fl.map((x) => x.gameId)).size,
+        thrown: {
+          flashbangs: fl.length,
+          blinded_enemies: n(fl, (x) => x.hitFoe),
+          blinded_teammates: n(fl, (x) => x.hitFriend),
+          flashes_that_hit_an_enemy: hit.length,
+          flashes_that_hit_nobody: fl.filter((x) => !x.hitFoe && !x.hitFriend).length,
+          avg_blind_duration_when_hit: hit.length ? r4(n(hit, (x) => x.blindDuration) / hit.length) : null,
+          flash_assists: n(fl, (x) => x.assists),
+          after_plant: fl.filter((x) => x.isBombPlanted).length,
+        },
+        got_blinded: { total: bl.length, by_enemies: byEnemy.length, by_teammates: bl.length - byEnemy.length },
+      };
+    },
+  );
+
+  tool(
+    "get_personal_bests",
+    "login",
+    {
+      title: "Get personal bests",
+      summary: "The player's personal records on Leetify (e.g. best ADR, most kills, best aim rating, best crosshair placement, longest win streak), each with the match it happened in.",
+      details: "value is in the unit of its type (ratings raw, accuracies and similar as 0-1 fractions, crosshair_placement in degrees, counts as numbers). isPersonalBestInSeason marks a best of the current season.",
+      inputSchema: {},
+    },
+    async () => {
+      const id = await steam64(undefined);
+      const data = await internal!.achievements(id);
+      return {
+        steam64_id: id,
+        personal_bests: (data.personalBests ?? []).map((b: Json) => ({
+          type: b.type, value: b.value, secondaryValue: b.secondaryValue, mapName: b.mapName, dataSource: b.dataSource,
+          game_id: b.gameId, finished_at: b.gameFinishedAt, isPersonalBestInSeason: b.isPersonalBestInSeason,
+        })),
       };
     },
   );

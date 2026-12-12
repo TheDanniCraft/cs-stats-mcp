@@ -90,7 +90,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const p = url.pathname.replace(/^\/api/, "");
     const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
-    const needsLogin = /^\/(myself|general-data|v2\/games\/history|focus-areas|search\/users|maps\/history|user\/|clubs?\/)/.test(p);
+    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/)/.test(p);
     if (needsLogin && !loggedIn) return send(401, "Unauthorized");
 
     if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
@@ -120,10 +120,34 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === "/general-data/opening-duels/summary") return send(200, { attempts: 0.21, success: 0.49 });
     if (p === "/user/stats/opening-rating") return send(200, { openingRating: -0.0144 });
     if (p === "/maps/history") return send(200, { allMapsWithPeriods: [{ mapName: "de_nuke", totalGames: 2 }, { mapName: "de_mirage", totalGames: 9 }], filters });
-    if (p === "/user/game-filters") return send(200, { availableClubMembers: { [CLUB]: [] } });
+    if (p === "/user/game-filters") return send(200, { availableClubMembers: { [CLUB]: [] }, availableLabels: [{ id: "label-1", name: "Stack" }] });
     if (p === `/clubs/info/${CLUB}`) return send(200, { id: CLUB, name: "Test Club", tag: "TC", members: [{ steamNickname: "Test Player", steam64Id: ME, role: "owner", ranks: [{ type: "premier", skillLevel: 13214 }, { type: "de_nuke", skillLevel: 0 }] }] });
     if (p.startsWith(`/club/${CLUB}/leaderboards/week/`)) return send(200, { from: "2026-01-05T07:00:00.000Z", to: "2026-01-12T06:59:59.999Z", players: [{ steam64Id: ME, leetifyRating: 0.02, ranks: [] }, { steam64Id: OTHER, leetifyRating: 0.05, ranks: [] }] });
     if (p === `/club/${CLUB}/map-stats/all-maps`) return send(200, { fiveVsFourRoundsPlayed: 10, filters, availableMapNames: [] });
+    if (p === "/v2/aim/by-periods") {
+      const g = (aim: number, reactionTime: number) => ({ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", playerStats: { aimRating: aim, reactionTime } });
+      return send(200, {
+        currentPeriodGames: [g(60, 500), g(50, 600)],
+        previousPeriodGames: [g(40, 700)],
+        playerSprays: [
+          { weapon: "weapon_ak47", weaponLabel: "AK-47", coords: [{ weaponX: 0, weaponY: 0, playerX: 0, playerY: 0 }, { weaponX: 0, weaponY: -3, playerX: 0, playerY: -2 }, { weaponX: 4, weaponY: 0, playerX: 4, playerY: -1 }] },
+          { weapon: "weapon_m4a1", weaponLabel: "M4A4", coords: [] },
+        ],
+      });
+    }
+    if (p === "/focus-areas/stats/history") {
+      const w = (shots: number, hits: number, head: number) => ({ shotsFired: shots, shotsHitFoe: hits, shotsFiredEnemySpotted: shots, shotsHitEnemySpotted: hits, accuracyHead: head, counterStrafingShotsAll: 10, counterStrafingShotsGood: 5 });
+      return send(200, { playerStats: [{ gameFinishedAt: "2026-01-02T20:00:00.000Z", weaponStats: { weapon_ak47: w(100, 20, 0.1) } }, { gameFinishedAt: "2026-01-01T20:00:00.000Z", weaponStats: { weapon_ak47: w(300, 60, 0.2), weapon_famas: w(10, 1, 0) } }] });
+    }
+    if (p === "/maps/de_nuke") {
+      const ev = (team: number, d: number) => ({ teamNumber: team, position: { x: 0, y: 0, z: 0 }, enemyPosition: { x: d, y: 0, z: 0 } });
+      return send(200, { bombsiteAttempts: { combined: { take: 0.7 } }, killEvents: [ev(2, 100), ev(3, 300)], deathEvents: [ev(3, 500)], filters });
+    }
+    if (p === "/grenades/flashes") {
+      return send(200, { flashes: [{ gameId: GAME, hitFoe: 2, hitFriend: 0, blindDuration: 3, assists: 1, isBombPlanted: true }, { gameId: GAME, hitFoe: 0, hitFriend: 1, blindDuration: 1, assists: 0, isBombPlanted: false }, { gameId: "g2", hitFoe: 1, hitFriend: 0, blindDuration: 2, assists: 0, isBombPlanted: false }] });
+    }
+    if (p === "/grenades/flashes/blinded") return send(200, { blinded: [{ teamNumber: 2, grenadeFlash: { teamNumber: 3 } }, { teamNumber: 2, grenadeFlash: { teamNumber: 2 } }] });
+    if (p === `/collectible-achievements/best-by-type/${ME}`) return send(200, { personalBests: [{ type: "adr", value: 150.2, mapName: "de_nuke", gameId: GAME, gameFinishedAt: "2026-01-01T20:00:00.000Z" }], achievements: [] });
     if (p === "/v2/games/history") return send(200, { games: [{ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", score: [13, 11], playerStats: [{ steam64Id: ME, hltvRating: 1.2, collectibleAchievements: { 1: 1 } }] }] });
     if (p === "/focus-areas") return send(200, { goalRank: { skillLevel: 15000 }, activeFocusAreas: [{ focusAreaId: "a", userImportance: 10 }, { focusAreaId: "b", userImportance: 50 }] });
     if (p === "/search/users" && req.method === "POST") return send(200, [{ nickname: "found", steam64Id: OTHER, userId: "u1", verifiedPro: false }]);

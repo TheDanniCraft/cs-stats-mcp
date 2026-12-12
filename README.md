@@ -3,7 +3,7 @@
 An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leetify.com) public CS2 API. Ask your AI assistant things like *"What was my ADR over the last 10 games?"*, *"What's my best map?"* or *"Compare me with my duo partner"*.
 
 - **24 tools on the official API**: one per Leetify endpoint for complete data, plus small focused tools (`get_adr`, `get_kd`, `get_map_stats`, `get_aim_stats`, …) that answer the usual questions in a few hundred tokens.
-- **15 more, opt-in, on Leetify's internal API** (unofficial, see [below](#unofficial-tools-opt-in)): best ranks of all time, crosshair placement vs. average, win chances and premades per match, clutches, opening duels, HLTV rating, highlights, leaderboards and, with a Leetify login, the app's filters (CT/T, economy, played with…), clubs and focus areas.
+- **21 more, opt-in, on Leetify's internal API** (unofficial, see [below](#unofficial-tools-opt-in)): best ranks of all time, crosshair placement vs. average, win chances and premades per match, clutches, opening duels, HLTV rating, highlights, leaderboards and, with a Leetify login on your personal instance, the app's filters (CT/T, economy, played with, labels…), spray control against the ideal path, period comparisons, per-weapon aim, bombsite and flash stats, clubs, focus areas and personal bests.
 - **No modes to pick**: set your key and Steam64 ID and it's yours; set only a key for a team or friend group sharing one instance; set neither for an open endpoint where everyone brings their own key. Without a configured player, each user says who they are once per session with `set_context`.
 - **stdio and HTTP**: run it locally via `npx`, or self-host it as a Streamable HTTP endpoint (Docker, Coolify, MetaMCP…).
 
@@ -102,7 +102,7 @@ Leetify limits each API key to **60 requests per minute and 10,000 per day**. So
 | `PORT` | `3000` | HTTP port. |
 | `MCP_AUTH_TOKEN` | – | Token required on `/mcp` (Bearer header or `?token=`). Strongly recommended whenever `LEETIFY_API_KEY` is set. |
 | `LEETIFY_UNOFFICIAL` | `false` | `true` turns on the [unofficial tools](#unofficial-tools-opt-in) on Leetify's internal API. |
-| `LEETIFY_SESSION_TOKEN` | – | Token of a logged-in leetify.com session, for the login tools. Needs `LEETIFY_UNOFFICIAL=true`. |
+| `LEETIFY_SESSION_TOKEN` | – | Token of a logged-in leetify.com session, for the login tools. Needs `LEETIFY_UNOFFICIAL=true` and `LEETIFY_STEAM64_ID` (the same player). |
 | `LEETIFY_INTERNAL_BASE_URL` | `https://api.cs-prod.leetify.com` | Base URL of Leetify's internal API. |
 
 ## Tools
@@ -164,13 +164,21 @@ They are **off by default**. Turned off, they are still listed (marked "turned o
 
 They also extend existing tools: `get_ranks` fills ranks the public API leaves empty (also beyond the last 100 matches), takes FACEIT level and Elo from Leetify's fresher data, and adds `best_all_time` (peak rank per mode); `get_ratings` adds utility quality and quantity; `get_rank_history` adds the rank change of every match.
 
-**Plus `LEETIFY_SESSION_TOKEN`**, the login tools. They always show the data of the account the token belongs to, whoever asks, so only use them on an instance that is just yours (or where everyone may see that account's stats):
+**Plus `LEETIFY_SESSION_TOKEN`**, the login tools. They read the private data of the account the token belongs to, so they **only run on a personal instance**: `LEETIFY_STEAM64_ID` must be set and be the token's account (the server checks this). Shared instances without a fixed player never offer them; they are listed as off there.
+
+All stats tools below take the app's filters: `side` (CT/T), `economy` (pistol, eco, semi-eco, semi-buy, full buy), `data_sources`, `maps`, `played_with` (friends) and `labels` (your match labels).
 
 | Tool | Answers |
 |---|---|
 | `get_filtered_stats` | The app's stats with its filters: side (CT/T), round economy (pistol, eco, semi-eco, semi-buy, full buy), platforms, maps, matches played with certain friends. Current vs previous period (30 matches each): win rate, K/D, ADR, HLTV rating, Leetify Rating, multi-kills, trades. |
 | `get_round_situations` | Clutches 1v1 to 1v5 (win %, kills, saves, clutch rating), 5v4/4v5 rounds won, opening duels (attempts, success, traded, best weapon) and opening rating per side. Same filters. |
 | `get_map_overview` | Per map: games, win %, CT and T round win %, change from the previous period. Same filters. |
+| `get_map_details` | One map in depth: bombsite take/hold/retake/after-plant attempts and success per site, kills and deaths per side with the average distance to the enemy, CT/T win rates. |
+| `get_flash_stats` | Your flashbangs on a map: enemies and teammates blinded, blind time, flashes that hit nobody, assists, after-plant flashes; how often you got blinded and by whom. |
+| `get_spray_control` | AK-47, M4A4, M4A1-S: Leetify's ideal spray path per bullet next to yours, the deviation per bullet and per phase (1-10, 11-20, 21-30) and relative to the recoil, so the assistant can say where the spray drifts. |
+| `get_period_comparison` | Aim and utility (aim rating, crosshair placement, Time to Damage, time to kill, first bullet and spray accuracy, counter-strafing, wasted ammo, KAST, flashes, HE, unused utility) in two periods side by side, by default Leetify's, or any dates (e.g. before/after a sensitivity change). |
+| `get_weapon_stats` | Aim per weapon over the last 100 matches: accuracy, headshot and spray accuracy, counter-strafing, crosshair placement, Time to Damage. |
+| `get_personal_bests` | Your Leetify records (best ADR, most kills, best aim rating, win streak…) with the match each happened in. |
 | `get_club` | Your Leetify club: members and ranks, this week's club leaderboard, club map stats. |
 | `get_focus_areas` | The skills Leetify suggests improving, with your score, goal score and importance, and your goal rank. |
 | `search_players` | Find players by name, as in the app's search bar. |
@@ -180,7 +188,7 @@ Looking at other players' filtered stats is a Leetify Pro feature ("spectating")
 
 **Getting the session token.** Log in on leetify.com, open the browser's developer tools (F12), go to *Network*, reload, click any request to `api.cs-prod.leetify.com` (e.g. `myself`) and copy the value of its `Authorization` request header without the word `Bearer`. On a phone without developer tools, an app or bookmarklet that records network traffic (a HAR file) works too. Treat the token like a password: it gives full access to your Leetify account. Logging out of leetify.com may invalidate it; the tools then say so, and you copy a new one. The server only sends it to `api.cs-prod.leetify.com` and never logs it.
 
-Not built (yet): sessions, progress reports and recaps (no endpoints known), and the map position, flash and spray-pattern data of the app (coordinates that are of little use in a chat).
+Not built (yet): sessions, progress reports and recaps (no endpoints known yet). Raw coordinates (kill positions, flash lineups, pro lineups) are summarized instead of passed through.
 
 ## Notes on the data
 

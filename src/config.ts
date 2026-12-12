@@ -92,6 +92,9 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
   if (sessionToken && !unofficial) {
     throw new Error("LEETIFY_SESSION_TOKEN only works together with LEETIFY_UNOFFICIAL=true (it is used by the tools on Leetify's internal API).");
   }
+  if (sessionToken && !defaultPlayer) {
+    throw new Error("LEETIFY_SESSION_TOKEN needs LEETIFY_STEAM64_ID: the login tools show one account's private data, so they only run on a personal instance with that player configured.");
+  }
 
   return {
     apiKey,

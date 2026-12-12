@@ -144,6 +144,35 @@ export class InternalClient {
     return this.get(`/club/${encodeURIComponent(clubId)}/map-stats/all-maps`, undefined, true);
   }
 
+  /** Aim and utility stats per game for two periods, plus spray patterns (ideal vs. the player's). */
+  aimByPeriods(filters: Record<string, unknown>): Promise<Json> {
+    return this.get("/v2/aim/by-periods", new URLSearchParams({ filters: JSON.stringify(filters) }), true);
+  }
+
+  /** The account's last 100 games with per-weapon stats (what the focus areas are based on). Large. */
+  focusAreaHistory(): Promise<Json> {
+    return this.get("/focus-areas/stats/history", undefined, true);
+  }
+
+  /** One map: bombsite take/hold/retake/afterplant success, kill and death events. */
+  mapDetails(map: string, params: URLSearchParams): Promise<Json> {
+    const q = new URLSearchParams({ eventsGrouping: "user", bombPlantEvents: "all" });
+    for (const [k, v] of params) q.append(k, v);
+    return this.get(`/maps/${encodeURIComponent(map)}`, q, true);
+  }
+
+  /** The account's flashbangs on one map, and the flashes that blinded it. */
+  flashes(map: string, params: URLSearchParams, blinded: boolean): Promise<Json> {
+    const q = new URLSearchParams({ maps: map });
+    for (const [k, v] of params) q.append(k, v);
+    return this.get(blinded ? "/grenades/flashes/blinded" : "/grenades/flashes", q, true);
+  }
+
+  /** Personal bests and best achievement per type. */
+  achievements(steam64: string): Promise<Json> {
+    return this.get(`/collectible-achievements/best-by-type/${steam64}`, undefined, true);
+  }
+
   searchUsers(query: string): Promise<Json[]> {
     return this.post("/search/users", { query }, true);
   }
@@ -209,4 +238,4 @@ const RISK =
 
 export const UNOFFICIAL_OFF = `This tool is turned off on this server. It uses Leetify's internal web API, which the server operator can turn on by setting LEETIFY_UNOFFICIAL=true. ${RISK}`;
 
-export const LOGIN_OFF = `This tool is turned off on this server. It reads the data of a logged-in Leetify account, which the server operator can turn on by setting LEETIFY_UNOFFICIAL=true and LEETIFY_SESSION_TOKEN (the token of a logged-in leetify.com session). It then always shows that account's own data. ${RISK}`;
+export const LOGIN_OFF = `This tool is turned off on this server. It reads the data of a logged-in Leetify account, so it is only available on a personal instance: the operator sets LEETIFY_STEAM64_ID, LEETIFY_UNOFFICIAL=true and LEETIFY_SESSION_TOKEN (the token of that player's logged-in leetify.com session). Shared instances without a fixed player never offer it. ${RISK}`;

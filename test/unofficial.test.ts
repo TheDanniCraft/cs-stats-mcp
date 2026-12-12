@@ -6,7 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { LeetifyClient } from "../src/leetify.js";
 import { InternalClient } from "../src/internal.js";
-import { registerTools } from "../src/tools.js";
+import { registerTools, type ToolContext } from "../src/tools.js";
 import { startFakeApi, type FakeApi } from "./fake-api.js";
 import { startFakeInternal, TOKEN, type FakeInternal } from "./fake-internal.js";
 import { ME, OTHER } from "./fixtures.js";
@@ -22,7 +22,7 @@ after(async () => {
   await internal.close();
 });
 
-async function connect(mode: "off" | "on" | "login") {
+async function connect(mode: "off" | "on" | "login", opts: Partial<ToolContext> = {}) {
   const server = new McpServer({ name: "test", version: "0" });
   registerTools(server, {
     client: new LeetifyClient({ apiKey: "test-key", baseUrl: api.url, timeoutMs: 5000, cacheTtlMs: 0 }),
@@ -33,6 +33,7 @@ async function connect(mode: "off" | "on" | "login") {
       mode === "off"
         ? undefined
         : new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0, sessionToken: mode === "login" ? TOKEN : undefined }),
+    ...opts,
   });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
@@ -54,7 +55,10 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 }
 
 const NO_LOGIN = ["get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard"];
-const LOGIN = ["get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history"];
+const LOGIN = [
+  "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
+  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_flash_stats", "get_personal_bests",
+];
 
 describe("turned off", () => {
   test("the tools are listed, marked as off, and explain how to turn them on", async () => {
@@ -183,6 +187,74 @@ describe("unofficial, no login", () => {
 });
 
 describe("unofficial, with login", () => {
+  test("never on a shared instance without a fixed player", async () => {
+    const before = internal.requests.length;
+    const c = await connect("login", { defaultPlayer: undefined });
+    const t = (await c.listTools()).tools.find((x) => x.name === "get_focus_areas")!;
+    assert.match(t.description ?? "", /Turned off.*personal instance/);
+    assert.match(await callError(c, "get_focus_areas"), /only available on a personal instance/);
+    assert.equal(internal.requests.length, before);
+  });
+
+  test("only when the token belongs to the configured player", async () => {
+    const c = await connect("login", { defaultPlayer: OTHER });
+    assert.match(await callError(c, "get_focus_areas"), /different Leetify account/);
+  });
+
+  test("get_spray_control: ideal vs actual path, deviation per bullet and phase", async () => {
+    const data = await call(await connect("login"), "get_spray_control", { weapon: "ak47" });
+    assert.equal(data.weapons.length, 1);
+    const ak = data.weapons[0];
+    assert.equal(ak.weapon, "AK-47");
+    assert.deepEqual(ak.path.map((b: { deviation: number }) => b.deviation), [0, 1, 1]);
+    assert.equal(ak.computed.avg_deviation, 0.6667);
+    assert.equal(ak.computed.relative_deviation, 0.2857);
+    assert.deepEqual(ak.computed.worst_bullet, { bullet: 2, deviation: 1 });
+    assert.match(await callError(await connect("login"), "get_spray_control", { weapon: "awp" }), /AK-47, M4A4/);
+  });
+
+  test("get_period_comparison: averages per period, change, custom dates", async () => {
+    const c = await connect("login");
+    const before = internal.requests.length;
+    const data = await call(c, "get_period_comparison", { current_from: "2026-01-01", data_sources: ["faceit"] });
+    assert.equal(data.current.averages.aimRating, 55);
+    assert.equal(data.change.aimRating, 15);
+    assert.equal(data.change.reactionTime, -150);
+    const sent = JSON.parse(new URL(internal.requests[internal.requests.length - 1].path, "http://x").searchParams.get("filters")!);
+    assert.equal(sent.isPeriodSetManually, true);
+    assert.equal(sent.currentPeriod.start, "2026-01-01T00:00:00.000Z");
+    assert.deepEqual(sent.dataSources, ["faceit"]);
+    assert.ok(internal.requests.length > before);
+  });
+
+  test("get_weapon_stats: per weapon, ratios from totals", async () => {
+    const data = await call(await connect("login"), "get_weapon_stats");
+    const ak = data.weapons[0];
+    assert.equal(ak.weapon, "weapon_ak47");
+    assert.deepEqual([ak.matches, ak.shotsFired, ak.accuracy, ak.accuracyHead, ak.counterStrafingShotsGoodRatio], [2, 400, 0.2, 0.175, 0.5]);
+    assert.equal(data.weapons[1].weapon, "weapon_famas");
+  });
+
+  test("get_map_details and get_flash_stats", async () => {
+    const c = await connect("login");
+    const m = await call(c, "get_map_details", { map: "nuke" });
+    assert.equal(m.bombsites.combined.take, 0.7);
+    assert.deepEqual(m.computed.kills, { total: 2, as_t: 1, as_ct: 1, avg_distance_to_enemy: 200 });
+    assert.equal(m.overview.mapName, "de_nuke");
+    const f = await call(c, "get_flash_stats", { map: "de_nuke" });
+    assert.deepEqual(f.thrown, { flashbangs: 3, blinded_enemies: 3, blinded_teammates: 1, flashes_that_hit_an_enemy: 2, flashes_that_hit_nobody: 0, avg_blind_duration_when_hit: 2.5, flash_assists: 1, after_plant: 1 });
+    assert.deepEqual(f.got_blinded, { total: 2, by_enemies: 1, by_teammates: 1 });
+    assert.equal(f.matches, 2);
+  });
+
+  test("get_personal_bests and label filters", async () => {
+    const c = await connect("login");
+    assert.equal((await call(c, "get_personal_bests")).personal_bests[0].value, 150.2);
+    await call(c, "get_filtered_stats", { labels: ["stack"] });
+    assert.ok(internal.requests.some((r) => r.path.startsWith("/api/general-data?") && r.path.includes("labels=label-1")));
+    assert.match(await callError(c, "get_filtered_stats", { labels: ["nope"] }), /Labels of this account: Stack/);
+  });
+
   test("validate_api_key reports both as on", async () => {
     const data = await call(await connect("login"), "validate_api_key");
     assert.match(data.unofficial_tools, /^on/);

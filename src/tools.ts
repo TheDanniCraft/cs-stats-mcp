@@ -258,7 +258,10 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
         my_player_source: ctx.defaultPlayer ? "config" : me ? "set_context" : null,
         other_players_allowed: ctx.allowOtherPlayers,
         unofficial_tools: ctx.internal ? "on (LEETIFY_UNOFFICIAL=true)" : "off: the operator can turn them on with LEETIFY_UNOFFICIAL=true (undocumented internal Leetify endpoints, outside the official API)",
-        login_tools: ctx.internal?.hasSession ? "on (LEETIFY_SESSION_TOKEN set)" : "off: they need LEETIFY_UNOFFICIAL=true and LEETIFY_SESSION_TOKEN",
+        login_tools:
+          ctx.internal?.hasSession && ctx.defaultPlayer
+            ? "on (LEETIFY_SESSION_TOKEN set, for the configured player)"
+            : "off: only on a personal instance with LEETIFY_STEAM64_ID, LEETIFY_UNOFFICIAL=true and LEETIFY_SESSION_TOKEN",
       };
     }),
   );

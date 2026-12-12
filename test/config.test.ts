@@ -43,7 +43,9 @@ test("unofficial tools are off by default; a session token needs them on", () =>
   assert.equal(loadConfig([]).unofficial, false);
   env({ LEETIFY_API_KEY: "k", LEETIFY_SESSION_TOKEN: "t" });
   assert.throws(() => loadConfig([]), /LEETIFY_UNOFFICIAL=true/);
-  env({ LEETIFY_API_KEY: "k", LEETIFY_UNOFFICIAL: "true", LEETIFY_SESSION_TOKEN: "Bearer t" });
+  env({ LEETIFY_API_KEY: "k", LEETIFY_UNOFFICIAL: "true", LEETIFY_SESSION_TOKEN: "t" });
+  assert.throws(() => loadConfig([]), /needs LEETIFY_STEAM64_ID/); // never on a shared instance
+  env({ LEETIFY_API_KEY: "k", LEETIFY_STEAM64_ID: "76561190000000001", LEETIFY_UNOFFICIAL: "true", LEETIFY_SESSION_TOKEN: "Bearer t" });
   const c = loadConfig([]);
   assert.equal(c.unofficial, true);
   assert.equal(c.sessionToken, "t");
