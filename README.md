@@ -119,7 +119,7 @@ Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leeti
 | `get_win_rate` | Result of each match, plus computed wins, losses and win share. |
 | `get_leetify_rating` | Leetify Rating per match (CT and T side too), plus the round-weighted rating over all listed matches. |
 | `get_ratings` | Aim, positioning, utility, clutch, opening ratings. |
-| `get_ranks` | Premier, FACEIT, Wingman, Renown, Competitive per map, plus the last rank seen per mode when the current one has expired. |
+| `get_ranks` | Premier, FACEIT, Wingman, Renown, Competitive per map, with the rank from the last match of a mode as fallback when the current one has expired. |
 | `get_rank_history` | Rank in each of the last 100 matches (Premier CS Rating, Competitive and Wingman skill groups). |
 | `get_lifetime_stats` | Leetify's long-term averages (reaction time, preaim, spray, counter-strafing, utility, trades…). |
 | `get_stats_summary` | Computed recent form in one call: all of the above plus a per-map breakdown. |
@@ -137,7 +137,7 @@ Leetify's guidelines forbid renaming, rescaling or recalculating their metrics, 
 - The server instructions and tool descriptions tell the assistant how to read and display each unit (e.g. `winrate: 0.39` → "39%", per-match `leetify_rating: 0.166` → "+16.60", `reaction_time_ms` → "Time to Damage", skill group 9 → "Gold Nova III"), so answers look like the Leetify app while the data stays untouched.
 - Every tool result ends with "Data Provided by Leetify" and a "View on Leetify" link to the profile or match. The server instructions ask the assistant to keep that credit and Leetify's metric names and scales.
 - Per-match data covers a player's **last 100 matches**. Lifetime numbers come from the profile.
-- The public API only returns **current-season ranks**; expired or not-yet-played ranks come back empty. The server then falls back to the newest rank in the last 100 matches (`last_seen`, with date). Older ranks (previous seasons, long-expired Wingman, FACEIT before a reset) are only in Leetify's own rank history, which the public API does not expose.
+- The public API only returns **current-season ranks**; expired or not-yet-played ranks come back empty. The server then falls back to the newest rank in the last 100 matches (`source: "last_match"`, with date), and that counts as the rank, since a rank only changes when the mode is played. Older ranks (previous seasons, long-expired Wingman, FACEIT before a reset) are only in Leetify's own rank history, which the public API does not expose.
 - Other players can only be looked up if their Leetify privacy settings allow it.
 
 ## Development
