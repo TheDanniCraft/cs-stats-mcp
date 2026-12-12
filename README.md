@@ -13,7 +13,7 @@ An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leeti
 
 - Node.js 18+ (or Docker)
 - A Leetify API key. Register an application at <https://leetify.com/app/developer>.
-- Your Steam64 ID (17 digits, starts with `7656119`). It's in your Steam profile URL, or look it up on [steamid.io](https://steamid.io).
+- Your Steam64 ID (17 digits, starts with `7656119`) or your Steam custom URL name (the `name` in `steamcommunity.com/id/name`).
 
 ## Quick start (stdio)
 
@@ -85,7 +85,7 @@ Leetify limits each API key to **60 requests per minute and 10,000 per day**. So
 |---|---|---|
 | `LEETIFY_MODE` | `single` | `single` or `multi`, see [Modes](#modes). |
 | `LEETIFY_API_KEY` | – | Leetify API key. Required in single mode; optional in multi mode if clients send their own. |
-| `LEETIFY_STEAM64_ID` | – | Single mode: main player, used whenever a tool is called without `player`. Not allowed in multi mode. |
+| `LEETIFY_STEAM64_ID` | – | Single mode: main player (Steam64 ID or Steam custom URL name), used whenever a tool is called without `player`. Not allowed in multi mode. |
 | `LEETIFY_ALLOW_OTHER_PLAYERS` | `true` | Single mode: `false` restricts lookups to the main player. |
 | `LEETIFY_CACHE_TTL_SECONDS` | `60` | In-memory cache for Leetify responses, max `28800` (8 h, per Leetify's guidelines). `0` disables it. Nothing is ever written to disk. |
 | `LEETIFY_TIMEOUT_MS` | `15000` | Timeout per Leetify request. |
@@ -97,7 +97,7 @@ Leetify limits each API key to **60 requests per minute and 10,000 per day**. So
 
 ## Tools
 
-Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leetify profile URL. It is optional when a main player is configured (single mode) and required otherwise. Tools over recent matches take `matches` (1-100), and most take `map` (e.g. `mirage`) and `data_source` (e.g. `matchmaking`, `faceit`) filters.
+Every `player` argument accepts a Steam64 ID, a Leetify user ID, a Steam or Leetify profile URL, or a Steam custom URL name (`steamcommunity.com/id/name` or just `name`; this is the custom URL, not the display name). Custom URLs are resolved through Steam's public profile page, so no Steam API key is needed. It is optional when a main player is configured (single mode) and required otherwise. Tools over recent matches take `matches` (1-100), and most take `map` (e.g. `mirage`) and `data_source` (e.g. `matchmaking`, `faceit`) filters.
 
 ### Endpoints
 

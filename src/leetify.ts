@@ -226,15 +226,20 @@ function explain(status: number, path: string, body: string, retryAfter: string 
 // ── Player IDs ───────────────────────────────────────────────────────────────
 
 export type PlayerId = { steam64: string } | { leetifyId: string };
+/** A parsed player argument; a Steam custom URL name still needs resolving (see steam.ts). */
+export type PlayerInput = PlayerId | { vanity: string };
 
 const STEAM64 = /^7656119\d{10}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const VANITY = /^[A-Za-z0-9_-]{2,32}$/;
+
 /**
- * Accepts a Steam64 ID, a Leetify user ID (UUID), or a profile URL from
- * steamcommunity.com/profiles/… or leetify.com/app/profile/….
+ * Accepts a Steam64 ID, a Leetify user ID (UUID), a profile URL from
+ * steamcommunity.com/profiles/…, steamcommunity.com/id/… or leetify.com/app/profile/…,
+ * or a bare Steam custom URL name.
  */
-export function parsePlayer(input: string): PlayerId {
+export function parsePlayer(input: string): PlayerInput {
   const s = input.trim();
   if (STEAM64.test(s)) return { steam64: s };
   if (UUID.test(s)) return { leetifyId: s.toLowerCase() };
@@ -244,13 +249,12 @@ export function parsePlayer(input: string): PlayerId {
   const uuidInUrl = s.match(/leetify\.com\/.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)?.[1];
   if (uuidInUrl) return { leetifyId: uuidInUrl.toLowerCase() };
 
-  if (/steamcommunity\.com\/id\//.test(s)) {
-    throw new LeetifyError(
-      `"${s}" is a Steam custom URL. Open the profile and use its Steam64 ID (17 digits, starts with 7656119) instead, e.g. via steamid.io.`,
-    );
-  }
+  const vanityInUrl = s.match(/steamcommunity\.com\/id\/([^/?#\s]+)/)?.[1];
+  if (vanityInUrl) return { vanity: decodeURIComponent(vanityInUrl) };
+  if (VANITY.test(s) && !/^\d+$/.test(s)) return { vanity: s };
+
   throw new LeetifyError(
-    `"${s}" is not a valid player. Use a Steam64 ID (17 digits, starts with 7656119), a Leetify user ID, or a Steam/Leetify profile URL.`,
+    `"${s}" is not a valid player. Use a Steam64 ID (17 digits, starts with 7656119), a Leetify user ID, a Steam/Leetify profile URL, or a Steam custom URL name.`,
   );
 }
 

@@ -9,6 +9,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DATA_SOURCES, LeetifyClient, LeetifyError, parsePlayer, samePlayer, type PlayerId } from "./leetify.js";
+import { resolveVanity } from "./steam.js";
 import { PER_MATCH_UNITS, PROFILE_UNITS } from "./units.js";
 import { aggregate, byMap, COMPUTED_NOTE, forPlayer, matchLine, scoreboard, type PlayerMatch } from "./stats.js";
 
@@ -78,7 +79,8 @@ const sourceFilter = z
 export function registerTools(server: McpServer, ctx: ToolContext) {
   const { client } = ctx;
 
-  const PLAYER_ID = "Steam64 ID (17 digits, starts with 7656119), Leetify user ID, or Steam/Leetify profile URL.";
+  const PLAYER_ID =
+    "Steam64 ID (17 digits, starts with 7656119), Leetify user ID, Steam or Leetify profile URL, or Steam custom URL name (the <name> in steamcommunity.com/id/<name>, not the display name).";
   // Without a main player (multi mode, or none configured) the player is required, so the model
   // can't silently assume an identity it doesn't know.
   const player = ctx.defaultPlayer
@@ -87,9 +89,17 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
 
   // ── Player resolution ──────────────────────────────────────────────────────
 
-  const mainPlayer = ctx.defaultPlayer ? parsePlayer(ctx.defaultPlayer) : undefined;
+  /** Parses a player argument and resolves Steam custom URL names to Steam64 IDs. */
+  async function toPlayerId(input: string): Promise<PlayerId> {
+    const parsed = parsePlayer(input);
+    return "vanity" in parsed ? { steam64: await resolveVanity(parsed.vanity, 10_000) } : parsed;
+  }
+
+  let mainPlayerPromise: Promise<PlayerId> | undefined;
+  const getMainPlayer = () => (ctx.defaultPlayer ? (mainPlayerPromise ??= toPlayerId(ctx.defaultPlayer)) : undefined);
 
   async function resolve(input?: string): Promise<PlayerId> {
+    const mainPlayer = await getMainPlayer();
     if (!input?.trim()) {
       if (!mainPlayer) {
         throw new LeetifyError(
@@ -100,7 +110,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       }
       return mainPlayer;
     }
-    const p = parsePlayer(input);
+    const p = await toPlayerId(input);
     if (!ctx.allowOtherPlayers) {
       if (!mainPlayer) throw new LeetifyError("Solo mode is on (LEETIFY_ALLOW_OTHER_PLAYERS=false) but LEETIFY_STEAM64_ID is not set.");
       const same = samePlayer(p, mainPlayer) || (await steam64Of(p)) === (await steam64Of(mainPlayer));
@@ -443,7 +453,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       description:
         `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, round-weighted Leetify Rating).${ctx.defaultPlayer ? " If only one player is given, they are compared with the main player." : ""}` + " " + PER_MATCH_UNITS,
       inputSchema: {
-        players: z.array(z.string()).min(ctx.defaultPlayer ? 1 : 2).max(5).describe("Steam64 IDs, Leetify user IDs or profile URLs."),
+        players: z.array(z.string()).min(ctx.defaultPlayer ? 1 : 2).max(5).describe("Steam64 IDs, Leetify user IDs, profile URLs or Steam custom URL names."),
         matches: matchCount(20),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
