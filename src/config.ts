@@ -6,22 +6,20 @@
  */
 
 /**
- * - solo: run by one person for themselves (npx, or their own instance). The
- *   Leetify key and, optionally, the player ("me") come from the config;
- *   client headers are ignored.
- * - hosted: an endpoint provided for others. It has no key and no player of
- *   its own: every client sends its own key (X-Leetify-Api-Key) and tells the
- *   server who it is with set_my_player, which lasts for the session.
+ * There is no mode switch: the server adapts to what is configured.
+ *  - LEETIFY_API_KEY set: every client uses this key (your own npx setup, or a
+ *    team instance with one shared key). Keys sent by clients are ignored.
+ *  - LEETIFY_API_KEY not set (HTTP only): every client brings its own key in the
+ *    X-Leetify-Api-Key header or the ?leetify_key= URL parameter.
+ *  - LEETIFY_STEAM64_ID set: that player is "me". Otherwise each session says who
+ *    "me" is with set_context, which is kept in memory for that session only.
  */
-export type Mode = "solo" | "hosted";
-
 export interface Config {
-  mode: Mode;
-  /** Solo mode only: Leetify public API key. In hosted mode clients send their own via `X-Leetify-Api-Key`. */
+  /** Leetify public API key used for every request. Without it, clients send their own. */
   apiKey?: string;
-  /** Solo mode only: the player ("me") used whenever a tool is called without a player. */
+  /** The player ("me") used whenever a tool is called without a player. Without it, set_context sets it per session. */
   defaultPlayer?: string;
-  /** Solo mode only: when false, only the configured player can be looked up. */
+  /** When false, only the configured player can be looked up. */
   allowOtherPlayers: boolean;
   baseUrl: string;
   timeoutMs: number;
@@ -29,7 +27,7 @@ export interface Config {
   transport: "stdio" | "http";
   host: string;
   port: number;
-  /** Bearer token required by the HTTP endpoint. Strongly recommended when exposed publicly. */
+  /** Token required by the HTTP endpoint (Bearer header or ?token=). Strongly recommended when the server holds a key. */
   authToken?: string;
 }
 
@@ -72,28 +70,18 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     throw new Error(`MCP_TRANSPORT must be "stdio" or "http", got "${transport}"`);
   }
 
-  const mode = (str("LEETIFY_MODE") ?? "solo").toLowerCase();
-  if (mode !== "solo" && mode !== "hosted") throw new Error(`LEETIFY_MODE must be "solo" or "hosted", got "${mode}"`);
-
+  const apiKey = str("LEETIFY_API_KEY");
   const defaultPlayer = str("LEETIFY_STEAM64_ID") ?? str("LEETIFY_DEFAULT_PLAYER");
   const allowOtherPlayers = bool("LEETIFY_ALLOW_OTHER_PLAYERS", true);
-  if (mode === "hosted") {
-    if (str("LEETIFY_API_KEY")) {
-      throw new Error("LEETIFY_API_KEY cannot be set with LEETIFY_MODE=hosted: a hosted instance has no key of its own, every client sends theirs in X-Leetify-Api-Key. Remove it, or use solo mode.");
-    }
-    if (defaultPlayer) {
-      throw new Error("LEETIFY_STEAM64_ID cannot be set with LEETIFY_MODE=hosted: a hosted instance doesn't know who its users are; they use set_my_player. Remove it, or use solo mode.");
-    }
-    if (!allowOtherPlayers) throw new Error("LEETIFY_ALLOW_OTHER_PLAYERS=false only works in solo mode.");
-    if (transport !== "http") throw new Error("LEETIFY_MODE=hosted needs MCP_TRANSPORT=http: clients send their Leetify key as an HTTP header.");
+  if (!apiKey && transport === "stdio") {
+    throw new Error("LEETIFY_API_KEY is required (get one at https://leetify.com/app/developer). Only an HTTP server can run without one, with each client sending its own.");
   }
   if (!allowOtherPlayers && !defaultPlayer) {
     throw new Error("LEETIFY_ALLOW_OTHER_PLAYERS=false needs LEETIFY_STEAM64_ID: otherwise no player could be looked up.");
   }
 
   return {
-    mode,
-    apiKey: str("LEETIFY_API_KEY"),
+    apiKey,
     defaultPlayer,
     allowOtherPlayers,
     baseUrl: (str("LEETIFY_API_BASE_URL") ?? "https://api-public.cs-prod.leetify.com").replace(/\/+$/, ""),

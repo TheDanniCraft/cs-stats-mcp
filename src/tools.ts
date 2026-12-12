@@ -15,8 +15,9 @@ import { aggregate, byMap, COMPUTED_NOTE, forPlayer, matchLine, scoreboard, type
 
 export interface ToolContext {
   client: LeetifyClient;
-  mode: "solo" | "hosted";
-  /** Solo mode: the configured player ("me"). Without one, set_my_player sets it per session. */
+  /** Where the Leetify key comes from: the server config, or the connecting client. */
+  keySource: "server" | "client";
+  /** The configured player ("me"). Without one, set_context sets it per session. */
   defaultPlayer?: string;
   allowOtherPlayers: boolean;
 }
@@ -88,7 +89,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     .describe(
       ctx.defaultPlayer
         ? `${PLAYER_ID} Omit to use the configured player ("me").`
-        : `${PLAYER_ID} Omit to use the player set with set_my_player ("me").`,
+        : `${PLAYER_ID} Omit to use the player set with set_context ("me").`,
     );
 
   // ── Player resolution ──────────────────────────────────────────────────────
@@ -99,8 +100,8 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     return "vanity" in parsed ? { steam64: await resolveVanity(parsed.vanity, 10_000) } : parsed;
   }
 
-  // "me": fixed by the config in solo mode, otherwise set per session (this server instance
-  // lives as long as the MCP session) with set_my_player. Kept in memory only.
+  // "me": fixed by LEETIFY_STEAM64_ID, otherwise set per session (this server instance
+  // lives as long as the MCP session) with set_context. Kept in memory only.
   let configuredPlayer: Promise<PlayerId> | undefined;
   let sessionPlayer: PlayerId | undefined;
   const getMainPlayer = async (): Promise<PlayerId | undefined> =>
@@ -111,8 +112,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     if (!input?.trim()) {
       if (!mainPlayer) {
         throw new LeetifyError(
-          "No player given and it is not known who \"me\" is yet. Ask the user for their Steam custom URL name (from steamcommunity.com/id/<name>) or Steam64 ID and call set_my_player, or pass the player directly." +
-            (ctx.mode === "solo" ? " (Or set LEETIFY_STEAM64_ID in the server config.)" : ""),
+          "No player given and it is not known who \"me\" is yet. Ask the user for their Steam custom URL name (from steamcommunity.com/id/<name>) or Steam64 ID and call set_context, or pass the player directly.",
         );
       }
       return mainPlayer;
@@ -247,9 +247,9 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       const me = await getMainPlayer().catch(() => undefined);
       return {
         valid,
-        mode: ctx.mode,
+        api_key_source: ctx.keySource,
         my_player: me ? ("steam64" in me ? me.steam64 : me.leetifyId) : null,
-        my_player_source: ctx.defaultPlayer ? "config" : me ? "set_my_player" : null,
+        my_player_source: ctx.defaultPlayer ? "config" : me ? "set_context" : null,
         other_players_allowed: ctx.allowOtherPlayers,
       };
     }),
@@ -259,11 +259,11 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
 
   if (!ctx.defaultPlayer) {
     server.registerTool(
-      "set_my_player",
+      "set_context",
       {
-        title: "Set who I am",
+        title: "Set the user context",
         description:
-          'Remembers who "me" is for the rest of this session, so later tools can be called without a player ("my ADR", "my last match"). Call it when the user says who they are. Needs their Steam custom URL name (the <name> in steamcommunity.com/id/<name>), a Steam or Leetify profile link, or their Steam64 ID. Kept in memory for this session only; call again to change it.',
+          'Sets who "me" is for the rest of this session, so later tools can be called without a player ("my ADR", "my last match"). Call it once when the user says who they are. Needs the slug of their Steam custom URL (the <name> in steamcommunity.com/id/<name>, not the display name); if they have no custom URL, their Steam64 ID (17 digits, starts with 7656119). A Steam or Leetify profile link works too. Kept in memory for this session only; call again to change it.',
         inputSchema: { player: z.string().describe(PLAYER_ID) },
         annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
       },
@@ -486,7 +486,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Compare players",
       description:
-        `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, round-weighted Leetify Rating). If only one player is given, they are compared with "me" (the configured player or the one set with set_my_player).` + " " + PER_MATCH_UNITS,
+        `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, round-weighted Leetify Rating). If only one player is given, they are compared with "me" (the configured player or the one set with set_context).` + " " + PER_MATCH_UNITS,
       inputSchema: {
         players: z.array(z.string()).min(1).max(5).describe("Steam64 IDs, Leetify user IDs, profile URLs or Steam custom URL names."),
         matches: matchCount(20),

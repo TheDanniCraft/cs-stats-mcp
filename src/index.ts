@@ -21,7 +21,7 @@ const VERSION = "0.1.0";
 function instructions(config: Config): string {
   const who = config.defaultPlayer
     ? `When no player is given, the configured player ("me") is used.${config.allowOtherPlayers ? "" : " Only that player can be looked up."}`
-    : 'The server does not know who "me" is yet. When the user asks about themselves ("my stats", "my last match") and hasn\'t said who they are, ask for their Steam custom URL name (from steamcommunity.com/id/<name>) or Steam64 ID, then call set_my_player once; after that, tools default to that player for the rest of the session.';
+    : 'The server does not know who "me" is yet. When the user asks about themselves ("my stats", "my last match") and hasn\'t said who they are, ask for their Steam custom URL name (from steamcommunity.com/id/<name>) or Steam64 ID, then call set_context once; after that, tools default to that player for the rest of the session.';
   return `Counter-Strike 2 stats from Leetify.
 Players are identified by Steam64 ID (17 digits starting with 7656119), Leetify user ID, Steam/Leetify profile URL or Steam custom URL name. ${who}
 Prefer the small tools (get_adr, get_kd, get_headshot_rate, get_win_rate, get_leetify_rating, get_ranks, get_ratings, get_stats_summary, get_map_stats, get_last_match) for focused questions; use get_match_history / get_match with full=true only when detailed per-player data is needed.
@@ -30,18 +30,18 @@ Leetify's developer guidelines apply to how you present results: credit the data
 ${UNITS_GUIDE}`;
 }
 
-/** @param clientKey hosted mode: the Leetify key the client sent when opening its session. */
+/** @param clientKey the Leetify key the client sent when opening its session (used only if the server has none). */
 function buildServer(config: Config, clientKey?: string): McpServer {
   const server = new McpServer({ name: "cs-stats-mcp", version: VERSION }, { instructions: instructions(config) });
   registerTools(server, {
     client: new LeetifyClient({
-      apiKey: config.mode === "hosted" ? clientKey : config.apiKey,
+      apiKey: config.apiKey ?? clientKey,
       baseUrl: config.baseUrl,
       timeoutMs: config.timeoutMs,
       cacheTtlMs: config.cacheTtlMs,
     }),
-    mode: config.mode,
-    defaultPlayer: config.mode === "solo" ? config.defaultPlayer : undefined,
+    keySource: config.apiKey ? "server" : "client",
+    defaultPlayer: config.defaultPlayer,
     allowOtherPlayers: config.allowOtherPlayers,
   });
   return server;
@@ -50,8 +50,7 @@ function buildServer(config: Config, clientKey?: string): McpServer {
 const log = (...args: unknown[]) => console.error("[cs-stats-mcp]", ...args); // stdout belongs to the stdio transport
 
 async function runStdio(config: Config) {
-  if (!config.apiKey) log("warning: LEETIFY_API_KEY is not set; the Leetify API will reject requests.");
-  log(`mode: ${config.mode}${config.defaultPlayer ? `, player ${config.defaultPlayer}` : ""}`);
+  log(describe(config));
   await buildServer(config).connect(new StdioServerTransport());
 }
 
@@ -64,20 +63,17 @@ interface Session {
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 
 function runHttp(config: Config) {
-  if (config.mode === "solo" && !config.apiKey) {
-    throw new Error("LEETIFY_API_KEY is required in solo mode. For an instance where every client brings their own key, set LEETIFY_MODE=hosted.");
-  }
   if (!config.authToken) {
     log(
-      config.mode === "solo"
+      config.apiKey
         ? "warning: MCP_AUTH_TOKEN is not set; anyone who can reach this port can use your Leetify API key."
-        : "note: MCP_AUTH_TOKEN is not set; this is a public instance.",
+        : "note: MCP_AUTH_TOKEN is not set; anyone can connect with their own Leetify key.",
     );
   }
-  log(`mode: ${config.mode}${config.defaultPlayer ? `, player ${config.defaultPlayer}` : ""}`);
+  log(describe(config));
 
   // One MCP session per client; it holds that client's server instance, and with it
-  // the player set via set_my_player. Sessions live in memory and expire when idle.
+  // the player set via set_context. Sessions live in memory and expire when idle.
   const sessions = new Map<string, Session>();
   const sweep = setInterval(() => {
     const cutoff = Date.now() - SESSION_IDLE_MS;
@@ -86,14 +82,15 @@ function runHttp(config: Config) {
   sweep.unref();
 
   const http = createServer(async (req, res) => {
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const path = url.pathname;
 
     if (path === "/health" || path === "/healthz") return json(res, 200, { status: "ok", version: VERSION, sessions: sessions.size });
     if (path !== "/mcp") return json(res, 404, { error: "Not found. The MCP endpoint is /mcp." });
 
-    if (config.authToken && !authorized(req, config.authToken)) {
+    if (config.authToken && !authorized(req, url, config.authToken)) {
       res.setHeader("WWW-Authenticate", 'Bearer realm="cs-stats-mcp"');
-      return json(res, 401, { error: "Missing or invalid bearer token." });
+      return json(res, 401, { error: "Missing or invalid token (Authorization: Bearer <token>, or ?token=<token> in the URL)." });
     }
 
     try {
@@ -115,10 +112,12 @@ function runHttp(config: Config) {
         if (sessionId) return json(res, 404, rpcError("Session not found or expired. Start a new session."));
         if (!isInitializeRequest(body)) return json(res, 400, rpcError("No session. Send an initialize request first."));
 
-        // Hosted mode: the key comes from the client; solo mode ignores client headers entirely.
-        const clientKey = config.mode === "hosted" ? header(req, "x-leetify-api-key") : undefined;
-        if (config.mode === "hosted" && !clientKey) {
-          return json(res, 401, rpcError("Send your Leetify API key in the X-Leetify-Api-Key header (get one at https://leetify.com/app/developer)."));
+        // A key in the server config always wins, so clients can't swap in another one.
+        // Without one, the client brings its own: header, or URL parameter for clients
+        // that can't set headers (e.g. custom connectors in chat apps).
+        const clientKey = config.apiKey ? undefined : header(req, "x-leetify-api-key") ?? param(url, "leetify_key");
+        if (!config.apiKey && !clientKey) {
+          return json(res, 401, rpcError("Send your Leetify API key in the X-Leetify-Api-Key header or as ?leetify_key=<key> in the URL (get one at https://leetify.com/app/developer)."));
         }
 
         const server = buildServer(config, clientKey);
@@ -160,6 +159,12 @@ function runHttp(config: Config) {
   process.on("SIGTERM", stop);
 }
 
+function describe(config: Config): string {
+  const key = config.apiKey ? "Leetify key from config" : "clients bring their own Leetify key";
+  const me = config.defaultPlayer ? `"me" = ${config.defaultPlayer}` : '"me" set per session via set_context';
+  return `${key}; ${me}`;
+}
+
 // ── HTTP helpers ─────────────────────────────────────────────────────────────
 
 function header(req: IncomingMessage, name: string): string | undefined {
@@ -168,8 +173,12 @@ function header(req: IncomingMessage, name: string): string | undefined {
   return s || undefined;
 }
 
-function authorized(req: IncomingMessage, token: string): boolean {
-  const given = header(req, "authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+function param(url: URL, name: string): string | undefined {
+  return url.searchParams.get(name)?.trim() || undefined;
+}
+
+function authorized(req: IncomingMessage, url: URL, token: string): boolean {
+  const given = header(req, "authorization")?.replace(/^Bearer\s+/i, "") ?? param(url, "token") ?? "";
   const a = Buffer.from(given);
   const b = Buffer.from(token);
   return a.length === b.length && timingSafeEqual(a, b);

@@ -3,8 +3,7 @@
 An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leetify.com) public CS2 API. Ask your AI assistant things like *"What was my ADR over the last 10 games?"*, *"What's my best map?"* or *"Compare me with my duo partner"*.
 
 - **20 tools**: one per Leetify endpoint for complete data, plus small focused tools (`get_adr`, `get_kd`, `get_map_stats`, …) that answer the usual questions in a few hundred tokens.
-- **Solo mode**: for you alone. Your key and your Steam64 ID live in the local config, and every tool defaults to you; you can still look up anyone else (or restrict it to yourself).
-- **Hosted mode**: an endpoint you run for others. The server stores no key and no player: each client brings its own Leetify key, and tells the server who "me" is once per session with `set_my_player`.
+- **No modes to pick**: set your key and Steam64 ID and it's yours; set only a key for a team or friend group sharing one instance; set neither for an open endpoint where everyone brings their own key. Without a configured player, each user says who they are once per session with `set_context`.
 - **stdio and HTTP**: run it locally via `npx`, or self-host it as a Streamable HTTP endpoint (Docker, Coolify, MetaMCP…).
 
 **Data Provided by [Leetify](https://leetify.com/).** This is an unofficial community project, not affiliated with, sponsored or endorsed by Leetify. Use of the Leetify API is subject to Leetify's Developer Guidelines (linked from the [API documentation](https://api-public-docs.cs-prod.leetify.com/)).
@@ -47,7 +46,7 @@ Once the package is published to npm, `github:TheDanniCraft/cs-stats-mcp` can be
 
 ## Self-hosting (HTTP)
 
-The server exposes the MCP Streamable HTTP transport at `/mcp` and a health check at `GET /health`. Connections are sessions (`Mcp-Session-Id`): each client gets its own server instance, so what it sets with `set_my_player` stays in memory for that session only. Idle sessions are dropped after 30 minutes.
+The server exposes the MCP Streamable HTTP transport at `/mcp` and a health check at `GET /health`. Connections are sessions (`Mcp-Session-Id`): each client gets its own server instance, so what it sets with `set_context` stays in memory for that session only. Idle sessions are dropped after 30 minutes.
 
 ```bash
 cp .env.example .env   # fill in LEETIFY_API_KEY, LEETIFY_STEAM64_ID, MCP_AUTH_TOKEN
@@ -57,48 +56,54 @@ docker compose up -d --build
 Without Docker:
 
 ```bash
-npm ci && npm run build
-MCP_TRANSPORT=http PORT=3000 MCP_AUTH_TOKEN=... LEETIFY_API_KEY=... node dist/index.js
+MCP_TRANSPORT=http PORT=3000 MCP_AUTH_TOKEN=... LEETIFY_API_KEY=... npx -y github:TheDanniCraft/cs-stats-mcp
 ```
 
-Clients connect to `https://your-host/mcp` with the header `Authorization: Bearer <MCP_AUTH_TOKEN>` (if set) and, in hosted mode, `X-Leetify-Api-Key: <their key>`.
+Put a reverse proxy with HTTPS in front of it (Coolify, Caddy, Traefik…). Clients connect to `https://your-host/mcp`. Credentials can go in headers or, for clients that can't set headers (e.g. custom connectors in ChatGPT or Claude.ai), in the URL:
+
+| | Header | or URL parameter |
+|---|---|---|
+| `MCP_AUTH_TOKEN`, if set | `Authorization: Bearer <token>` | `?token=<token>` |
+| Leetify key, if the server has none | `X-Leetify-Api-Key: <key>` | `?leetify_key=<key>` |
+
+Example: `https://your-host/mcp?leetify_key=abc123`. Both ways are encrypted over HTTPS. Headers are preferable where possible: URLs tend to end up in proxy access logs and in the client's settings in plain text. This server itself never logs URLs or keys.
 
 **Coolify**: create an application from this repository with the *Dockerfile* build pack, set port `3000`, and add the environment variables. **MetaMCP**: add a server of type *Streamable HTTP* with the URL above and the bearer token.
 
-## Modes
+## Setups
 
-| | `solo` (default) | `hosted` |
-|---|---|---|
-| Meant for | You alone: `npx`, or your own private instance | An endpoint you provide for other people |
-| Transport | stdio or HTTP | HTTP only |
-| Leetify API key | `LEETIFY_API_KEY`, read from the local config. Client headers are ignored. | None on the server (setting `LEETIFY_API_KEY` is a startup error). Every client sends its own in `X-Leetify-Api-Key` when the session starts, otherwise `401`. |
-| Who "me" is | `LEETIFY_STEAM64_ID`. If left empty, `set_my_player` is offered instead. | Unknown at first (setting `LEETIFY_STEAM64_ID` is a startup error). The assistant asks the user and calls `set_my_player` once; it is kept in memory for that session. |
-| Other players | Allowed; `LEETIFY_ALLOW_OTHER_PLAYERS=false` restricts lookups to "me" | Always allowed |
-| `MCP_AUTH_TOKEN` | Strongly recommended for HTTP (protects your key) | Optional (leave empty for a public endpoint) |
+There is no mode switch: the server adapts to which of `LEETIFY_API_KEY` and `LEETIFY_STEAM64_ID` you set.
 
-The tools are the same in both modes. `set_my_player` takes the user's Steam custom URL name (the `name` in `steamcommunity.com/id/name`) or, if they have none, their Steam64 ID. Until it is called, a tool without `player` returns an error that tells the assistant to ask. The Leetify API itself has no "me" endpoint: keys belong to an application, not to a player.
+| `LEETIFY_API_KEY` | `LEETIFY_STEAM64_ID` | Typical use | Behaviour |
+|---|---|---|---|
+| set | set | Just you (`npx`, or your private instance) | Your key, and you are "me". `set_context` isn't offered. |
+| set | – | A team or friend group sharing one instance | One shared key; each person says who they are once per session with `set_context`. Protect it with `MCP_AUTH_TOKEN`. |
+| – | – | An open endpoint (HTTP only) | Every client brings its own key (header or URL, see above) and uses `set_context`. |
 
-Leetify limits each API key to **60 requests per minute and 10,000 per day**. Some tools make several requests (e.g. `compare_players`, `get_recent_teammates`), which is why hosted mode has every client use its own key. Responses are cached in memory (`LEETIFY_CACHE_TTL_SECONDS`).
+A key in the server config always wins: keys sent by clients are then ignored, so nobody can swap in another one. `set_context` takes the slug of the user's Steam custom URL (the `name` in `steamcommunity.com/id/name`) or, if they have none, their Steam64 ID; it lives in memory for that session only. Until it is called, a tool without `player` returns an error that tells the assistant to ask the user. The Leetify API itself has no "me" endpoint: keys belong to an application, not to a player.
+
+`LEETIFY_ALLOW_OTHER_PLAYERS=false` (with `LEETIFY_STEAM64_ID`) restricts lookups to that one player.
+
+Leetify limits each API key to **60 requests per minute and 10,000 per day**. Some tools make several requests (e.g. `compare_players`, `get_recent_teammates`), so a shared key suits a small group; an open endpoint should let every client use its own. Responses are cached in memory (`LEETIFY_CACHE_TTL_SECONDS`).
 
 ## Configuration
 
 | Variable | Default | Description |
 |---|---|---|
-| `LEETIFY_MODE` | `solo` | `solo` or `hosted`, see [Modes](#modes). |
-| `LEETIFY_API_KEY` | – | Solo mode: your Leetify API key (required). Not allowed in hosted mode. |
-| `LEETIFY_STEAM64_ID` | – | Solo mode: your Steam64 ID or Steam custom URL name, used whenever a tool is called without `player`. Optional; without it the assistant uses `set_my_player`. Not allowed in hosted mode. |
-| `LEETIFY_ALLOW_OTHER_PLAYERS` | `true` | Solo mode: `false` restricts lookups to `LEETIFY_STEAM64_ID`. |
+| `LEETIFY_API_KEY` | – | Leetify API key used for every request. Required for stdio; without it (HTTP only) clients send their own. See [Setups](#setups). |
+| `LEETIFY_STEAM64_ID` | – | The player who is "me" (Steam64 ID or Steam custom URL name). Without it, `set_context` is offered. |
+| `LEETIFY_ALLOW_OTHER_PLAYERS` | `true` | `false` restricts lookups to `LEETIFY_STEAM64_ID`. |
 | `LEETIFY_CACHE_TTL_SECONDS` | `60` | In-memory cache for Leetify responses, max `28800` (8 h, per Leetify's guidelines). `0` disables it. Nothing is ever written to disk. |
 | `LEETIFY_TIMEOUT_MS` | `15000` | Timeout per Leetify request. |
 | `LEETIFY_API_BASE_URL` | `https://api-public.cs-prod.leetify.com` | API base URL. |
 | `MCP_TRANSPORT` | `stdio` | `stdio` or `http` (also `--http` / `--transport=http`). |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | HTTP bind address. |
 | `PORT` | `3000` | HTTP port. |
-| `MCP_AUTH_TOKEN` | – | Bearer token required on `/mcp`. Strongly recommended in solo mode. |
+| `MCP_AUTH_TOKEN` | – | Token required on `/mcp` (Bearer header or `?token=`). Strongly recommended whenever `LEETIFY_API_KEY` is set. |
 
 ## Tools
 
-Every `player` argument accepts a Steam64 ID, a Leetify user ID, a Steam or Leetify profile URL, or a Steam custom URL name (`steamcommunity.com/id/name` or just `name`; this is the custom URL, not the display name). Custom URLs are resolved through Steam's public profile page, so no Steam API key is needed. It is always optional: left out, the tool uses "me" (`LEETIFY_STEAM64_ID`, or whoever was set with `set_my_player`). Tools over recent matches take `matches` (1-100), and most take `map` (e.g. `mirage`) and `data_source` (e.g. `matchmaking`, `faceit`) filters.
+Every `player` argument accepts a Steam64 ID, a Leetify user ID, a Steam or Leetify profile URL, or a Steam custom URL name (`steamcommunity.com/id/name` or just `name`; this is the custom URL, not the display name). Custom URLs are resolved through Steam's public profile page, so no Steam API key is needed. It is always optional: left out, the tool uses "me" (`LEETIFY_STEAM64_ID`, or whoever was set with `set_context`). Tools over recent matches take `matches` (1-100), and most take `map` (e.g. `mirage`) and `data_source` (e.g. `matchmaking`, `faceit`) filters.
 
 ### Endpoints
 
@@ -108,13 +113,13 @@ Every `player` argument accepts a Steam64 ID, a Leetify user ID, a Steam or Leet
 | `get_match_history` | `GET /v3/profile/matches` | Last matches as compact lines, or all ~60 stats per match with `full: true`. |
 | `get_match` | `GET /v2/matches/{gameId}` | Scoreboard of both teams, or the raw match with `full: true`. |
 | `get_match_by_source` | `GET /v2/matches/{source}/{id}` | Same, looked up by e.g. a FACEIT match ID. |
-| `validate_api_key` | `GET /api-key/validate` | Whether the key works, plus the active configuration. |
+| `validate_api_key` | `GET /api-key/validate` | Whether the key works, where it comes from (server or client), and who "me" is. |
 
 ### Focused tools
 
 | Tool | Answers |
 |---|---|
-| `set_my_player` | Remembers who "me" is for this session (Steam custom URL name, or Steam64 ID). Only offered when no `LEETIFY_STEAM64_ID` is configured. |
+| `set_context` | Sets who "me" is for this session (Steam custom URL slug, or Steam64 ID). Only offered when no `LEETIFY_STEAM64_ID` is configured. |
 | `get_adr` | Damage per round (`dpr`, i.e. ADR) per match, plus the computed value over all listed matches. |
 | `get_kd` | K/D ratio, kills, deaths, assists, kills per round. |
 | `get_headshot_rate` | Headshot kills and head accuracy per match, plus the computed headshot kill share. |
