@@ -1,0 +1,48 @@
+{
+  "name": "leetify-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for the Leetify public CS2 API: profiles, ranks, ratings, match history, ADR, K/D and more for AI assistants.",
+  "type": "module",
+  "bin": {
+    "leetify-mcp": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build",
+    "prepare": "npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "leetify",
+    "cs2",
+    "counter-strike",
+    "stats"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheDanniCraft/leetify-mcp.git"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
