@@ -253,7 +253,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get ranks",
       description:
-        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). "rank" holds the rank to show per mode: the current one, or, if Leetify has none (expired or not played this season), the newest rank from the player's last 100 matches ("source": "last_match", with "as_of"). A rank only changes when the mode is played, so that last rank is still the player's rank; mention its date. null means no rank is known. The raw API fields follow unchanged.`,
+        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). "rank" holds the player's rank per mode: Leetify's current value, or, if Leetify reports none (expired or not played this season), the rank from the player's most recent match of that mode within their last 100 matches. A rank only changes when its mode is played, so present it as the player's rank. null means no rank is known. The raw API fields follow unchanged under "api".`,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -261,21 +261,17 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       const p = await client.getProfile(await resolve(player));
       const { competitive, ...rest } = p.ranks;
       const last = lastSeenRanks(p.recent_matches ?? []);
-      const pick = (current: number | null | undefined, mode: string) =>
-        current
-          ? { value: current, source: "current" }
-          : last[mode]
-            ? { value: last[mode].rank, source: "last_match", as_of: last[mode].finished_at, map_name: last[mode].map_name }
-            : null;
+      // A rank only changes when its mode is played, so the last rank seen still is the rank.
+      const pick = (current: number | null | undefined, mode: string) => current || last[mode]?.rank || null;
       return {
         name: p.name,
         steam64_id: p.steam64_id,
         rank: {
           premier: pick(rest.premier, "premier"),
           wingman: pick(rest.wingman, "wingman"),
-          faceit_level: rest.faceit ? { value: rest.faceit, source: "current" } : null,
-          faceit_elo: rest.faceit_elo ? { value: rest.faceit_elo, source: "current" } : null,
-          renown: rest.renown ? { value: rest.renown, source: "current" } : null,
+          faceit_level: rest.faceit || null,
+          faceit_elo: rest.faceit_elo || null,
+          renown: rest.renown || null,
           competitive: (competitive ?? []).filter((c) => c.rank > 0),
           leetify_rating: rest.leetify,
         },
