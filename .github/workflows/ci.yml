@@ -4,6 +4,9 @@ on:
   push:
     branches: [master]
   pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # weekly, to notice changes in the Leetify API
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,4 +32,11 @@ jobs:
           out=$(node dist/index.js 2>&1 </dev/null || true)
           echo "$out"
           echo "$out" | grep -q "LEETIFY_API_KEY is required"
+      - name: Tests
+        run: npm test
+        env:
+          # Live tests compare the tools with the real API; skipped when the secrets
+          # are missing (e.g. pull requests from forks). Run them on one Node version only.
+          LEETIFY_API_KEY: ${{ matrix.node == 24 && secrets.LEETIFY_API_KEY || '' }}
+          LEETIFY_TEST_PLAYER: ${{ matrix.node == 24 && secrets.LEETIFY_TEST_PLAYER || '' }}
       - run: npm pack --dry-run

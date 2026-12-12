@@ -210,7 +210,7 @@ function explain(status: number, path: string, body: string, retryAfter: string 
   switch (status) {
     case 401:
     case 403:
-      return "The Leetify API rejected the API key (missing or invalid). Get one at https://leetify.com/app/developer and set LEETIFY_API_KEY.";
+      return "The Leetify API rejected the API key (missing or invalid). Get one at https://leetify.com/app/developer and set LEETIFY_API_KEY (or send it as X-Leetify-Api-Key / ?leetify_key=).";
     case 404:
       return path.startsWith("/v3/profile")
         ? "Player not found on Leetify. The player may not have a Leetify account, or the Steam64 ID is wrong."

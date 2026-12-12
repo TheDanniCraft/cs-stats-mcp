@@ -1,0 +1,39 @@
+import { afterEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { loadConfig } from "../src/config.js";
+
+const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT"];
+const saved = Object.fromEntries(VARS.map((v) => [v, process.env[v]]));
+afterEach(() => {
+  for (const v of VARS) saved[v] === undefined ? delete process.env[v] : (process.env[v] = saved[v]);
+});
+const env = (vars: Record<string, string>) => {
+  for (const v of VARS) delete process.env[v];
+  Object.assign(process.env, vars);
+};
+
+test("stdio needs a key", () => {
+  env({});
+  assert.throws(() => loadConfig([]), /LEETIFY_API_KEY is required/);
+  env({ LEETIFY_API_KEY: "k" });
+  assert.equal(loadConfig([]).transport, "stdio");
+});
+
+test("HTTP runs without a key (clients bring their own)", () => {
+  env({});
+  const c = loadConfig(["--http"]);
+  assert.equal(c.transport, "http");
+  assert.equal(c.apiKey, undefined);
+});
+
+test("cache is capped at 8 hours", () => {
+  env({ LEETIFY_API_KEY: "k", LEETIFY_CACHE_TTL_SECONDS: "28801" });
+  assert.throws(() => loadConfig([]), /at most 28800/);
+  env({ LEETIFY_API_KEY: "k", LEETIFY_CACHE_TTL_SECONDS: "28800" });
+  assert.equal(loadConfig([]).cacheTtlMs, 28_800_000);
+});
+
+test("restricting to one player needs that player", () => {
+  env({ LEETIFY_API_KEY: "k", LEETIFY_ALLOW_OTHER_PLAYERS: "false" });
+  assert.throws(() => loadConfig([]), /needs LEETIFY_STEAM64_ID/);
+});

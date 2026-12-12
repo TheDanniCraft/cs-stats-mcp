@@ -153,7 +153,10 @@ Leetify's guidelines forbid renaming, rescaling or recalculating their metrics, 
 npm install
 npm run dev          # stdio, runs src/ directly via tsx
 npm run build        # compile to dist/
+npm test             # build, then run the tests
 ```
+
+The tests run against a local fake of the Leetify API with made-up data, so they need no key. With `LEETIFY_API_KEY` and `LEETIFY_TEST_PLAYER` (a Steam64 ID) set, `test/live.test.ts` also compares the tools' output with the real API's responses; in CI these come from repository secrets of the same names.
 
 Behind a corporate HTTP proxy, run Node 22.21+ with `NODE_USE_ENV_PROXY=1` so `fetch` honours `HTTPS_PROXY`.
 
