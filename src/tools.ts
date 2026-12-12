@@ -13,6 +13,7 @@ import { byMap, forPlayer, matchLine, scoreboard, summarize, type PlayerMatch } 
 
 export interface ToolContext {
   client: LeetifyClient;
+  mode: "single" | "multi";
   defaultPlayer?: string;
   allowOtherPlayers: boolean;
 }
@@ -35,10 +36,6 @@ function handle<A>(fn: (args: A) => Promise<unknown>) {
 
 // ── Shared parameter schemas ─────────────────────────────────────────────────
 
-const player = z
-  .string()
-  .optional()
-  .describe("Steam64 ID (17 digits, starts with 7656119), Leetify user ID, or Steam/Leetify profile URL. Omit to use the configured main player.");
 const matchCount = (def: number) =>
   z.number().int().min(1).max(100).optional().describe(`How many of the most recent matches to include (1-100, default ${def}).`);
 const mapFilter = z.string().optional().describe('Only count matches on this map, e.g. "de_mirage" or "mirage".');
@@ -50,6 +47,13 @@ const sourceFilter = z
 export function registerTools(server: McpServer, ctx: ToolContext) {
   const { client } = ctx;
 
+  const PLAYER_ID = "Steam64 ID (17 digits, starts with 7656119), Leetify user ID, or Steam/Leetify profile URL.";
+  // Without a main player (multi mode, or none configured) the player is required, so the model
+  // can't silently assume an identity it doesn't know.
+  const player = ctx.defaultPlayer
+    ? z.string().optional().describe(`${PLAYER_ID} Omit to use the configured main player.`)
+    : z.string().describe(PLAYER_ID);
+
   // ── Player resolution ──────────────────────────────────────────────────────
 
   const mainPlayer = ctx.defaultPlayer ? parsePlayer(ctx.defaultPlayer) : undefined;
@@ -57,7 +61,11 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   async function resolve(input?: string): Promise<PlayerId> {
     if (!input?.trim()) {
       if (!mainPlayer) {
-        throw new LeetifyError("No player given and no main player configured. Pass a Steam64 ID, or set LEETIFY_STEAM64_ID.");
+        throw new LeetifyError(
+          ctx.mode === "multi"
+            ? "No player given. This is a shared instance without a main player: pass the Steam64 ID or profile link of the player you mean."
+            : "No player given and no main player configured. Pass a Steam64 ID, or set LEETIFY_STEAM64_ID.",
+        );
       }
       return mainPlayer;
     }
@@ -188,7 +196,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     },
     handle(async () => {
       const valid = await client.validateKey();
-      return { valid, main_player: ctx.defaultPlayer ?? null, other_players_allowed: ctx.allowOtherPlayers };
+      return { valid, mode: ctx.mode, main_player: ctx.defaultPlayer ?? null, other_players_allowed: ctx.allowOtherPlayers };
     }),
   );
 
@@ -367,16 +375,16 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Compare players",
       description:
-        "Side-by-side comparison of 2-5 players: ranks, skill ratings and recent form (win rate, ADR, K/D, HS%, Leetify rating). If only one player is given, they are compared with the main player.",
+        `Side-by-side comparison of 2-5 players: ranks, skill ratings and recent form (win rate, ADR, K/D, HS%, Leetify rating).${ctx.defaultPlayer ? " If only one player is given, they are compared with the main player." : ""}`,
       inputSchema: {
-        players: z.array(z.string()).min(1).max(5).describe("Steam64 IDs, Leetify user IDs or profile URLs."),
+        players: z.array(z.string()).min(ctx.defaultPlayer ? 1 : 2).max(5).describe("Steam64 IDs, Leetify user IDs or profile URLs."),
         matches: matchCount(20),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     handle(async ({ players, matches }) => {
       const list = players.length === 1 && ctx.defaultPlayer ? [ctx.defaultPlayer, ...players] : players;
-      if (list.length < 2) throw new LeetifyError("Give at least two players, or set a main player to compare against.");
+      if (list.length < 2) throw new LeetifyError("Give at least two players to compare.");
       return Promise.all(
         list.map(async (input) => {
           const p = await resolve(input);

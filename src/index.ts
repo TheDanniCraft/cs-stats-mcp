@@ -16,21 +16,32 @@ import { registerTools } from "./tools.js";
 
 const VERSION = "0.1.0";
 
-const INSTRUCTIONS = `Counter-Strike 2 stats from Leetify.
-Players are identified by Steam64 ID (17 digits starting with 7656119), Leetify user ID or profile URL; when no player is given, the configured main player ("me") is used.
+function instructions(config: Config): string {
+  const who =
+    config.mode === "multi"
+      ? "This is a shared instance: there is no main player, so every player tool needs an explicit player. If the user asks about \"me\" or \"my stats\", ask for their Steam64 ID or profile link."
+      : config.defaultPlayer
+        ? `When no player is given, the configured main player ("me") is used.${config.allowOtherPlayers ? "" : " Only the main player can be looked up."}`
+        : "No main player is configured, so pass a player to every player tool.";
+  return `Counter-Strike 2 stats from Leetify.
+Players are identified by Steam64 ID (17 digits starting with 7656119), Leetify user ID or profile URL. ${who}
 Prefer the small tools (get_adr, get_kd, get_headshot_rate, get_win_rate, get_leetify_rating, get_ranks, get_ratings, get_stats_summary, get_map_stats, get_last_match) for focused questions; use get_match_history / get_match with full=true only when detailed per-player data is needed.
 Per-match data covers the player's last 100 matches.`;
+}
 
-function buildServer(config: Config, overrides: { apiKey?: string; defaultPlayer?: string } = {}): McpServer {
-  const server = new McpServer({ name: "leetify-mcp", version: VERSION }, { instructions: INSTRUCTIONS });
+/** @param clientKey multi mode only: the Leetify key a client sent with its request. */
+function buildServer(config: Config, clientKey?: string): McpServer {
+  const server = new McpServer({ name: "leetify-mcp", version: VERSION }, { instructions: instructions(config) });
   registerTools(server, {
     client: new LeetifyClient({
-      apiKey: config.apiKey ?? overrides.apiKey, // server config always wins over client headers
+      // Multi mode: a client's own key is preferred, which spreads any rate limit across users.
+      apiKey: config.mode === "multi" ? (clientKey ?? config.apiKey) : config.apiKey,
       baseUrl: config.baseUrl,
       timeoutMs: config.timeoutMs,
       cacheTtlMs: config.cacheTtlMs,
     }),
-    defaultPlayer: config.defaultPlayer ?? overrides.defaultPlayer,
+    mode: config.mode,
+    defaultPlayer: config.mode === "single" ? config.defaultPlayer : undefined,
     allowOtherPlayers: config.allowOtherPlayers,
   });
   return server;
@@ -40,11 +51,22 @@ const log = (...args: unknown[]) => console.error("[leetify-mcp]", ...args); // 
 
 async function runStdio(config: Config) {
   if (!config.apiKey) log("warning: LEETIFY_API_KEY is not set; the Leetify API will reject requests.");
+  log(`mode: ${config.mode}${config.defaultPlayer ? `, main player ${config.defaultPlayer}` : ""}`);
   await buildServer(config).connect(new StdioServerTransport());
 }
 
 function runHttp(config: Config) {
-  if (!config.authToken) log("warning: MCP_AUTH_TOKEN is not set; anyone who can reach this port can use the server.");
+  if (config.mode === "single" && !config.apiKey) {
+    throw new Error("LEETIFY_API_KEY is required in single mode. For a shared instance where clients bring their own key, set LEETIFY_MODE=multi.");
+  }
+  if (!config.authToken) {
+    log(
+      config.mode === "single"
+        ? "warning: MCP_AUTH_TOKEN is not set; anyone who can reach this port can use your Leetify API key."
+        : "note: MCP_AUTH_TOKEN is not set; this is a public instance.",
+    );
+  }
+  log(`mode: ${config.mode}${config.defaultPlayer ? `, main player ${config.defaultPlayer}` : ""}`);
 
   const http = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
@@ -70,14 +92,13 @@ function runHttp(config: Config) {
       return json(res, 400, rpcError(`Invalid request body: ${e instanceof Error ? e.message : e}`, -32700));
     }
 
-    const overrides = config.allowClientHeaders
-      ? { apiKey: header(req, "x-leetify-api-key"), defaultPlayer: header(req, "x-leetify-player") }
-      : {};
-    if (!config.apiKey && !overrides.apiKey) {
-      return json(res, 400, rpcError("No Leetify API key configured. Set LEETIFY_API_KEY on the server or send X-Leetify-Api-Key (needs MCP_ALLOW_CLIENT_HEADERS=true)."));
+    // Single mode ignores client headers entirely: the owner's key and main player can't be overridden.
+    const clientKey = config.mode === "multi" ? header(req, "x-leetify-api-key") : undefined;
+    if (!config.apiKey && !clientKey) {
+      return json(res, 401, rpcError("This instance has no shared Leetify API key. Send your own in the X-Leetify-Api-Key header (get one at https://leetify.com/app/developer)."));
     }
 
-    const server = buildServer(config, overrides);
+    const server = buildServer(config, clientKey);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
       void transport.close();

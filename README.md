@@ -3,8 +3,8 @@
 An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leetify.com) public CS2 API. Ask your AI assistant things like *"What was my ADR over the last 10 games?"*, *"What's my best map?"* or *"Compare me with my duo partner"*.
 
 - **18 tools**: one per Leetify endpoint for complete data, plus small focused tools (`get_adr`, `get_kd`, `get_map_stats`, …) that answer the usual questions in a few hundred tokens.
-- **Main player**: set your Steam64 ID once and every tool defaults to you.
-- **Solo mode**: optionally restrict lookups to your own profile.
+- **Single-user mode**: your key and your Steam64 ID live in the server config; every tool defaults to you, and you can still look up anyone else (or restrict it to yourself).
+- **Multi-user mode**: a shared instance without a "me": every lookup names its player, and users can bring their own Leetify key.
 - **stdio and HTTP**: run it locally via `npx`, or self-host it as a Streamable HTTP endpoint (Docker, Coolify, MetaMCP…).
 
 > Unofficial project, not affiliated with or endorsed by Leetify.
@@ -65,36 +65,39 @@ Clients connect to `https://your-host/mcp` with the header `Authorization: Beare
 
 **Coolify**: create an application from this repository with the *Dockerfile* build pack, set port `3000`, and add the environment variables. **MetaMCP**: add a server of type *Streamable HTTP* with the URL above and the bearer token.
 
-### Shared hosting
+## Modes
 
-To run one instance for several people, leave `LEETIFY_API_KEY` / `LEETIFY_STEAM64_ID` empty and set `MCP_ALLOW_CLIENT_HEADERS=true`. Each client then sends its own key and player:
+| | `single` (default) | `multi` |
+|---|---|---|
+| Meant for | You alone: `npx`, or your own private instance | A shared or public instance |
+| Leetify API key | `LEETIFY_API_KEY`, required. Client headers are ignored, so nobody can swap in another key. | `LEETIFY_API_KEY` optional. Clients may send their own in `X-Leetify-Api-Key`, which is used instead (spreads rate limits). Without a server key, a client key is required. |
+| Main player ("me") | `LEETIFY_STEAM64_ID`, used when a tool gets no player | None. Setting `LEETIFY_STEAM64_ID` is a startup error. |
+| Other players | Allowed; set `LEETIFY_ALLOW_OTHER_PLAYERS=false` to restrict lookups to the main player | Always: every player tool **requires** a player |
+| `MCP_AUTH_TOKEN` | Strongly recommended for HTTP (protects your key) | Optional (leave empty for a public instance) |
 
-```
-X-Leetify-Api-Key: <their key>
-X-Leetify-Player: <their Steam64 ID>
-```
+In multi mode the `player` argument is marked as required in every tool schema, so the assistant asks for a Steam64 ID or profile link instead of guessing who "me" is. The Leetify API itself has no "me" endpoint: keys belong to an application, not to a player.
 
-Server-side values, when set, always win over headers. Check Leetify's developer terms before offering a public instance.
+Leetify does not publish rate limits in its responses. Responses are cached in memory (`LEETIFY_CACHE_TTL_SECONDS`), and in multi mode clients can use their own keys. Check Leetify's developer terms before offering a public instance.
 
 ## Configuration
 
 | Variable | Default | Description |
 |---|---|---|
-| `LEETIFY_API_KEY` | – | Leetify API key (required, either here or per request in shared mode). |
-| `LEETIFY_STEAM64_ID` | – | Main player. Used whenever a tool is called without `player`. |
-| `LEETIFY_ALLOW_OTHER_PLAYERS` | `true` | `false` = solo mode: only the main player can be looked up. |
+| `LEETIFY_MODE` | `single` | `single` or `multi`, see [Modes](#modes). |
+| `LEETIFY_API_KEY` | – | Leetify API key. Required in single mode; optional in multi mode if clients send their own. |
+| `LEETIFY_STEAM64_ID` | – | Single mode: main player, used whenever a tool is called without `player`. Not allowed in multi mode. |
+| `LEETIFY_ALLOW_OTHER_PLAYERS` | `true` | Single mode: `false` restricts lookups to the main player. |
 | `LEETIFY_CACHE_TTL_SECONDS` | `60` | In-memory cache for Leetify responses. `0` disables it. |
 | `LEETIFY_TIMEOUT_MS` | `15000` | Timeout per Leetify request. |
 | `LEETIFY_API_BASE_URL` | `https://api-public.cs-prod.leetify.com` | API base URL. |
 | `MCP_TRANSPORT` | `stdio` | `stdio` or `http` (also `--http` / `--transport=http`). |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | HTTP bind address. |
 | `PORT` | `3000` | HTTP port. |
-| `MCP_AUTH_TOKEN` | – | Bearer token required on `/mcp`. Strongly recommended for anything reachable from the internet. |
-| `MCP_ALLOW_CLIENT_HEADERS` | `false` | Accept `X-Leetify-Api-Key` / `X-Leetify-Player` from clients. |
+| `MCP_AUTH_TOKEN` | – | Bearer token required on `/mcp`. Strongly recommended in single mode. |
 
 ## Tools
 
-Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leetify profile URL, and is optional when a main player is configured. Tools over recent matches take `matches` (1-100), and most take `map` (e.g. `mirage`) and `data_source` (e.g. `matchmaking`, `faceit`) filters.
+Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leetify profile URL. It is optional when a main player is configured (single mode) and required otherwise. Tools over recent matches take `matches` (1-100), and most take `map` (e.g. `mirage`) and `data_source` (e.g. `matchmaking`, `faceit`) filters.
 
 ### Endpoints
 

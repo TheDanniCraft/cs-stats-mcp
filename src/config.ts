@@ -5,12 +5,21 @@
  * (`npx leetify-mcp`) and as a self-hosted HTTP server (Docker).
  */
 
+/**
+ * - single: one owner. Key and main player come only from the server config;
+ *   client headers are ignored.
+ * - multi: shared instance. No main player ("me") exists; every player tool
+ *   needs an explicit player. Clients may bring their own Leetify key.
+ */
+export type Mode = "single" | "multi";
+
 export interface Config {
-  /** Leetify public API key. In HTTP mode it may instead come from the `X-Leetify-Api-Key` request header. */
+  mode: Mode;
+  /** Leetify public API key. In multi mode clients may send their own via `X-Leetify-Api-Key`. */
   apiKey?: string;
-  /** Steam64 ID (or Leetify user ID) used whenever a tool is called without a player. */
+  /** Single mode only: Steam64 ID (or Leetify user ID) used whenever a tool is called without a player. */
   defaultPlayer?: string;
-  /** When false, only the default player can be looked up ("solo mode"). */
+  /** Single mode only: when false, only the main player can be looked up. */
   allowOtherPlayers: boolean;
   baseUrl: string;
   timeoutMs: number;
@@ -20,8 +29,6 @@ export interface Config {
   port: number;
   /** Bearer token required by the HTTP endpoint. Strongly recommended when exposed publicly. */
   authToken?: string;
-  /** In HTTP mode: accept `X-Leetify-Api-Key` / `X-Leetify-Player` headers from clients. */
-  allowClientHeaders: boolean;
 }
 
 function str(name: string): string | undefined {
@@ -52,10 +59,26 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     throw new Error(`MCP_TRANSPORT must be "stdio" or "http", got "${transport}"`);
   }
 
+  const mode = (str("LEETIFY_MODE") ?? "single").toLowerCase();
+  if (mode !== "single" && mode !== "multi") throw new Error(`LEETIFY_MODE must be "single" or "multi", got "${mode}"`);
+
+  const defaultPlayer = str("LEETIFY_STEAM64_ID") ?? str("LEETIFY_DEFAULT_PLAYER");
+  const allowOtherPlayers = bool("LEETIFY_ALLOW_OTHER_PLAYERS", true);
+  if (mode === "multi" && defaultPlayer) {
+    throw new Error("LEETIFY_STEAM64_ID cannot be used with LEETIFY_MODE=multi: a shared instance has no main player. Remove it, or use single mode.");
+  }
+  if (mode === "multi" && !allowOtherPlayers) {
+    throw new Error("LEETIFY_ALLOW_OTHER_PLAYERS=false only works in single mode (it restricts lookups to the main player).");
+  }
+  if (!allowOtherPlayers && !defaultPlayer) {
+    throw new Error("LEETIFY_ALLOW_OTHER_PLAYERS=false needs LEETIFY_STEAM64_ID: otherwise no player could be looked up.");
+  }
+
   return {
+    mode,
     apiKey: str("LEETIFY_API_KEY"),
-    defaultPlayer: str("LEETIFY_STEAM64_ID") ?? str("LEETIFY_DEFAULT_PLAYER"),
-    allowOtherPlayers: bool("LEETIFY_ALLOW_OTHER_PLAYERS", true),
+    defaultPlayer,
+    allowOtherPlayers,
     baseUrl: (str("LEETIFY_API_BASE_URL") ?? "https://api-public.cs-prod.leetify.com").replace(/\/+$/, ""),
     timeoutMs: int("LEETIFY_TIMEOUT_MS", 15_000),
     cacheTtlMs: int("LEETIFY_CACHE_TTL_SECONDS", 60) * 1000,
@@ -63,6 +86,5 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     host: str("HOST") ?? "127.0.0.1",
     port: int("PORT", 3000),
     authToken: str("MCP_AUTH_TOKEN"),
-    allowClientHeaders: bool("MCP_ALLOW_CLIENT_HEADERS", false),
   };
 }
