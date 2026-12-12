@@ -13,6 +13,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { loadConfig, type Config } from "./config.js";
 import { LeetifyClient } from "./leetify.js";
 import { registerTools } from "./tools.js";
+import { UNITS_GUIDE } from "./units.js";
 
 const VERSION = "0.1.0";
 
@@ -27,7 +28,8 @@ function instructions(config: Config): string {
 Players are identified by Steam64 ID (17 digits starting with 7656119), Leetify user ID or profile URL. ${who}
 Prefer the small tools (get_adr, get_kd, get_headshot_rate, get_win_rate, get_leetify_rating, get_ranks, get_ratings, get_stats_summary, get_map_stats, get_last_match) for focused questions; use get_match_history / get_match with full=true only when detailed per-player data is needed.
 Per-match data covers the player's last 100 matches.
-Leetify's developer guidelines apply to how you present results: credit the data with "Data Provided by Leetify", include the "View on Leetify" link that comes with each result, keep Leetify's metric names and scales (e.g. Aim 72 is a 0-100 score, not "72%"), and don't present your own re-calculations as Leetify's numbers.`;
+Leetify's developer guidelines apply to how you present results: credit the data with "Data Provided by Leetify", include the "View on Leetify" link that comes with each result, keep Leetify's metric names and scales (e.g. Aim 72 is a 0-100 score, not "72%"), and don't present your own re-calculations as Leetify's numbers.
+${UNITS_GUIDE}`;
 }
 
 /** @param clientKey multi mode only: the Leetify key a client sent with its request. */

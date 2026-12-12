@@ -9,6 +9,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DATA_SOURCES, LeetifyClient, LeetifyError, parsePlayer, samePlayer, type PlayerId } from "./leetify.js";
+import { PER_MATCH_UNITS, PROFILE_UNITS } from "./units.js";
 import { aggregate, byMap, COMPUTED_NOTE, forPlayer, matchLine, scoreboard, type PlayerMatch } from "./stats.js";
 
 export interface ToolContext {
@@ -146,7 +147,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get Leetify profile",
       description:
-        "Full Leetify profile of a CS2 player (GET /v3/profile): name, privacy, win rate, total matches, bans, ranks (Premier, FACEIT, Wingman, Renown, per-map Competitive), skill ratings (aim, positioning, utility, clutch, opening), lifetime averages and recent teammates. The 100 recent matches are left out unless include_recent_matches is true.",
+        "Full Leetify profile of a CS2 player (GET /v3/profile): name, privacy, win rate, total matches, bans, ranks (Premier, FACEIT, Wingman, Renown, per-map Competitive), skill ratings (aim, positioning, utility, clutch, opening), lifetime averages and recent teammates. The 100 recent matches are left out unless include_recent_matches is true." + " " + PROFILE_UNITS,
       inputSchema: { player, include_recent_matches: z.boolean().optional().describe("Include the list of up to 100 recent matches (large).") },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -163,7 +164,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get match history",
       description:
-        "A player's recent matches (GET /v3/profile/matches, up to 100), newest first. By default one compact line per match with Leetify's values unchanged (map, outcome read from the team scores, kills/deaths/assists, kd_ratio, dpr, headshot kills, accuracy_head, Leetify Rating, game_id). Set full=true for all ~60 stats of this player per match (large). For the other nine players of a match use get_match with its game_id.",
+        "A player's recent matches (GET /v3/profile/matches, up to 100), newest first. By default one compact line per match with Leetify's values unchanged (map, outcome read from the team scores, kills/deaths/assists, kd_ratio, dpr, headshot kills, accuracy_head, Leetify Rating, game_id). Set full=true for all ~60 stats of this player per match (large). For the other nine players of a match use get_match with its game_id." + " " + PER_MATCH_UNITS,
       inputSchema: {
         player,
         matches: matchCount(20),
@@ -184,7 +185,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get match details",
       description:
-        "One match by its Leetify game ID (GET /v2/matches/{gameId}), e.g. a game_id from get_match_history. By default a scoreboard per team (kills/deaths/assists, kd_ratio, dpr, headshot kills, Leetify Rating). Set full=true for every stat Leetify has per player (aim, utility, flashes, trades, multi-kills…).",
+        "One match by its Leetify game ID (GET /v2/matches/{gameId}), e.g. a game_id from get_match_history. By default a scoreboard per team (kills/deaths/assists, kd_ratio, dpr, headshot kills, Leetify Rating). Set full=true for every stat Leetify has per player (aim, utility, flashes, trades, multi-kills…)." + " " + PER_MATCH_UNITS,
       inputSchema: {
         game_id: z.string().describe("Leetify game ID (UUID)."),
         full: z.boolean().optional().describe("Return Leetify's raw match object."),
@@ -202,7 +203,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get match by source ID",
       description:
-        "One match looked up by its ID on the platform it was played on (GET /v2/matches/{dataSource}/{dataSourceId}), e.g. a FACEIT match ID. Returns a scoreboard, or the raw data with full=true.",
+        "One match looked up by its ID on the platform it was played on (GET /v2/matches/{dataSource}/{dataSourceId}), e.g. a FACEIT match ID. Returns a scoreboard, or the raw data with full=true." + " " + PER_MATCH_UNITS,
       inputSchema: {
         data_source: z.string().describe(`Platform, e.g. ${DATA_SOURCES.map((s) => `"${s}"`).join(", ")}.`),
         data_source_id: z.string().describe("The match ID on that platform."),
@@ -237,7 +238,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get skill ratings",
       description:
-        "Leetify skill ratings of a player: aim, positioning, utility (0-100 scores) and clutch, opening, CT and T Leetify rating (raw Leetify values).",
+        "Leetify skill ratings of a player: aim, positioning, utility (0-100 scores) and clutch, opening, CT and T Leetify rating (raw Leetify values)." + " " + PROFILE_UNITS,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -252,7 +253,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get ranks",
       description:
-        "A player's current ranks: Premier rating, FACEIT level and Elo, Wingman, Renown, Leetify rating, and Competitive rank per map (only maps with a rank).",
+        "A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = Global Elite, only maps with a rank), Renown, and Leetify's rating value. null or 0 means unranked.",
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -273,7 +274,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get lifetime averages",
       description:
-        "Leetify's long-term averages for a player, exactly as Leetify returns them: winrate (fraction), total matches, reaction time, preaim, accuracy, spray accuracy, counter-strafing, opening duels, trades, flashes and HE damage.",
+        "Leetify's long-term averages for a player, exactly as Leetify returns them: winrate (fraction), total matches, reaction time, preaim, accuracy, spray accuracy, counter-strafing, opening duels, trades, flashes and HE damage." + " " + PROFILE_UNITS,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -303,7 +304,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       name,
       {
         title,
-        description: `${description} Covers the player's most recent matches (default 20), optionally filtered by map or source. "per_match" holds Leetify's values unchanged; "computed" holds totals/averages this server derived from them.`,
+        description: `${description} Covers the player's most recent matches (default 20), optionally filtered by map or source. "per_match" holds Leetify's values unchanged; "computed" holds totals/averages this server derived from them. ${PER_MATCH_UNITS}`,
         inputSchema: { player, matches: matchCount(20), map: mapFilter, data_source: sourceFilter },
         annotations: { readOnlyHint: true, openWorldHint: true },
       },
@@ -364,7 +365,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get recent form",
       description:
-        "A player's recent form over the last N matches, computed by this server from Leetify's per-match values: wins/losses, damage per round (dpr), K/D, headshot kills, average Leetify Rating, accuracy, reaction time (seconds), preaim, multi-kills and MVPs, plus a per-map breakdown. Units follow the API (shares are fractions).",
+        "A player's recent form over the last N matches, computed by this server from Leetify's per-match values: wins/losses, damage per round (dpr), K/D, headshot kills, average Leetify Rating, accuracy, reaction time (seconds), preaim, multi-kills and MVPs, plus a per-map breakdown. Units follow the API (shares are fractions)." + " " + PER_MATCH_UNITS,
       inputSchema: { player, matches: matchCount(20), map: mapFilter, data_source: sourceFilter },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -379,7 +380,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get stats per map",
       description:
-        "Per-map breakdown (matches, wins, win_share, dpr, kd_ratio, hs_kill_share, average Leetify Rating) computed by this server from the player's recent matches (default: all available, up to 100). Use it for best/worst map questions.",
+        "Per-map breakdown (matches, wins, win_share, dpr, kd_ratio, hs_kill_share, average Leetify Rating) computed by this server from the player's recent matches (default: all available, up to 100). Use it for best/worst map questions." + " " + PER_MATCH_UNITS,
       inputSchema: { player, matches: matchCount(100), data_source: sourceFilter },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -393,7 +394,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     "get_last_match",
     {
       title: "Get last match",
-      description: "The player's most recent match: their own line (result, score, kills/deaths/assists, dpr, headshot kills, Leetify Rating) and the full scoreboard of both teams, values as Leetify returns them.",
+      description: "The player's most recent match: their own line (result, score, kills/deaths/assists, dpr, headshot kills, Leetify Rating) and the full scoreboard of both teams, values as Leetify returns them." + " " + PER_MATCH_UNITS,
       inputSchema: { player, data_source: sourceFilter },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -410,7 +411,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Compare players",
       description:
-        `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, average Leetify Rating).${ctx.defaultPlayer ? " If only one player is given, they are compared with the main player." : ""}`,
+        `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, average Leetify Rating).${ctx.defaultPlayer ? " If only one player is given, they are compared with the main player." : ""}` + " " + PER_MATCH_UNITS,
       inputSchema: {
         players: z.array(z.string()).min(ctx.defaultPlayer ? 1 : 2).max(5).describe("Steam64 IDs, Leetify user IDs or profile URLs."),
         matches: matchCount(20),
