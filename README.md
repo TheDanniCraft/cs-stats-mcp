@@ -186,7 +186,7 @@ All stats tools below take the app's filters: `side` (CT/T), `economy` (pistol, 
 
 Looking at other players' filtered stats is a Leetify Pro feature ("spectating") and isn't supported.
 
-**Getting the session token.** Log in on leetify.com, open the browser's developer tools (F12), go to *Network*, reload, click any request to `api.cs-prod.leetify.com` (e.g. `myself`) and copy the value of its `Authorization` request header without the word `Bearer`. On a phone without developer tools, an app or bookmarklet that records network traffic (a HAR file) works too. Treat the token like a password: it gives full access to your Leetify account. Logging out of leetify.com may invalidate it; the tools then say so, and you copy a new one. The server only sends it to `api.cs-prod.leetify.com` and never logs it.
+**Getting the session token.** Log in on leetify.com, open the browser's developer tools (F12), go to *Network*, reload, click any request to `api.cs-prod.leetify.com` (e.g. `myself`) and copy the value of its `Authorization` request header without the word `Bearer`. On a phone without developer tools, an app or bookmarklet that records network traffic (a HAR file) works too. Treat the token like a password: it gives full access to your Leetify account. It has no expiry date (a JWT without `exp`; a token issued 11 days earlier still worked after a new login), and there is no refresh flow to follow. If Leetify ever rejects it, the tools say so and you copy a new one. The server only sends it to `api.cs-prod.leetify.com` and never logs it.
 
 Not built (yet): sessions, progress reports and recaps (no endpoints known yet). Raw coordinates (kill positions, flash lineups, pro lineups) are summarized instead of passed through.
 
