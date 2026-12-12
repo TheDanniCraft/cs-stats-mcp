@@ -8,6 +8,7 @@
  * a logged-in leetify.com session; they always read that account's own data.
  */
 import { createHash } from "node:crypto";
+import { type CalloutData, fetchCallouts } from "./callouts.js";
 import { cached, LeetifyError } from "./leetify.js";
 
 /** Loosely typed: the shapes are Leetify's internal ones and are passed through. */
@@ -20,7 +21,10 @@ export interface InternalOptions {
   cacheTtlMs: number;
   /** Bearer token of a leetify.com session, for the login endpoints. */
   sessionToken?: string;
+  /** Where the CS2 callout volumes come from (see callouts.ts); empty turns callouts off. */
+  calloutsUrl?: string;
 }
+const DAY = 24 * 60 * 60 * 1000;
 
 /** Economy filter of the login stats, as the Leetify app numbers the round types. */
 export const ROUND_ECONOMY = { pistol: 1, eco: 2, semi_eco: 3, semi_buy: 4, full_buy: 5 } as const;
@@ -36,6 +40,13 @@ export class InternalClient {
 
   get hasSession(): boolean {
     return !!this.opts.sessionToken;
+  }
+
+  /** CS2 callout volumes of all maps (not Leetify data; cached for a day). Null when turned off or unavailable. */
+  callouts(): Promise<CalloutData | null> {
+    const url = this.opts.calloutsUrl;
+    if (!url) return Promise.resolve(null);
+    return cached(`callouts:${url}`, DAY, () => fetchCallouts(url, Math.max(this.opts.timeoutMs, 15000))).catch(() => null);
   }
 
   // ── No login ───────────────────────────────────────────────────────────────

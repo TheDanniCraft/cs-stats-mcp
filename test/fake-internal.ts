@@ -173,6 +173,11 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       const ev = (team: number, d: number) => ({ teamNumber: team, position: { x: 0, y: 0, z: 0 }, enemyPosition: { x: d, y: 0, z: 0 } });
       return send(200, { bombsiteAttempts: { combined: { take: 0.7 } }, killEvents: [ev(2, 100), ev(3, 300)], deathEvents: [ev(3, 500)], filters });
     }
+    if (url.pathname === "/callouts.json") {
+      // boxes along x (y and z: ±1000): BombsiteA around 0, Lobby around 100, Outside 250-350
+      const box = (name: string, lo: number, hi: number) => ({ name, planes: [[1, 0, 0, hi], [-1, 0, 0, -lo], [0, 1, 0, 1000], [0, -1, 0, 1000], [0, 0, 1, 1000], [0, 0, -1, 1000]] });
+      return send(200, { de_nuke: [box("BombsiteA", -10, 10), box("Lobby", 90, 110), box("Outside", 250, 290)] });
+    }
     if (p === "/grenades/flashes") {
       return send(200, { flashes: [{ gameId: GAME, hitFoe: 2, hitFriend: 0, blindDuration: 3, assists: 1, isBombPlanted: true }, { gameId: GAME, hitFoe: 0, hitFriend: 1, blindDuration: 1, assists: 0, isBombPlanted: false }, { gameId: "g2", hitFoe: 1, hitFriend: 0, blindDuration: 2, assists: 0, isBombPlanted: false }] });
     }

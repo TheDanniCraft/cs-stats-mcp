@@ -8,6 +8,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z, type ZodRawShape } from "zod";
 import { LOGIN_OFF, ROUND_ECONOMY, SIDE, UNOFFICIAL_OFF, type Json } from "./internal.js";
+import { placeName } from "./callouts.js";
 import { LeetifyError, type PlayerId } from "./leetify.js";
 import { COMPUTED_NOTE } from "./stats.js";
 import { fail, handle, type ToolContext } from "./tools.js";
@@ -724,6 +725,9 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
   const mapArg = z.string().describe('The map, e.g. "de_mirage" or "mirage".');
   const mapName = (m: string) => (/^[a-z]{2}_/.test(m.trim().toLowerCase()) ? m.trim().toLowerCase() : `de_${m.trim().toLowerCase()}`);
   const { maps: _noMaps, ...filtersWithoutMaps } = filterSchema;
+  /** Leetify's map endpoint ignores the side filter; its kills and deaths are split by side anyway. */
+  const { side: _noSide, ...mapFilters } = filtersWithoutMaps;
+  const MAP_PERIOD = "Covers Leetify's current period: the player's recent matches on the chosen platform (default Premier/matchmaking), of which only those on this map; period.count says how many matches that is, often only a few. data_sources (e.g. [\"faceit\"]) selects other matches. Takes the economy, data_sources, played_with and labels filters of get_filtered_stats.";
 
   tool(
     "get_map_details",
@@ -731,8 +735,8 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get map details",
       summary: "One map in depth: per bombsite how often the player's team took, held, retook and played after plant, and how often that worked; kills and deaths per side with the average distance to the enemy; win rates per side.",
-      details: `Bombsites are Leetify's site 0 and site 1 ("combined" is both); success is a 0-1 fraction. Distances are in game units (computed by this server from Leetify's kill and death positions). Takes the same filters as get_filtered_stats. ${INTERNAL_UNITS}`,
-      inputSchema: { map: mapArg, ...filtersWithoutMaps },
+      details: `Bombsites are Leetify's site 0 and site 1 ("combined" is both); success is a 0-1 fraction. Distances are in game units (computed by this server from Leetify's kill and death positions). ${MAP_PERIOD} ${INTERNAL_UNITS}`,
+      inputSchema: { map: mapArg, ...mapFilters },
     },
     async ({ map, ...f }: Filters & { map: string }) => {
       const name = mapName(map);
@@ -751,6 +755,65 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         bombsites: d.bombsiteAttempts ?? null,
         computed: { note: COMPUTED_NOTE, kills: events(d.killEvents), deaths: events(d.deathEvents) },
         period: d.filters?.currentPeriod ?? null,
+      };
+    },
+  );
+
+  tool(
+    "get_position_stats",
+    "login",
+    {
+      title: "Get position stats (callouts)",
+      summary: "Where on a map the player gets their kills and dies, by callout (the game's own place names such as Mid, Top of Mid, Bombsite A) and side: kills, deaths, K/D and average duel distance per spot, plus where the enemies stood.",
+      details: `Computed by this server: Leetify gives the player's and the enemy's position for every kill and death on the map; the callout comes from CS2's own place volumes (via the open-source awpy project, not from Leetify). "spots" uses the player's own position; "enemies_killed_at" and "killed_from" use the enemy's. A spot with only a few kills or deaths says little: don't draw conclusions from fewer than about 5. Distances in game units (about 2.5 cm each; 500 is close range, 1500+ long range). ${MAP_PERIOD}`,
+      inputSchema: { map: mapArg, ...mapFilters },
+    },
+    async ({ map, ...f }: Filters & { map: string }) => {
+      const name = mapName(map);
+      const q = await filterParams(f);
+      const [d, callouts] = await Promise.all([internal!.mapDetails(name, q), internal!.callouts()]);
+      const hulls = callouts?.[name];
+      const at = (p: Json) => (hulls ? (placeName(hulls, p) ?? "unknown") : "unknown");
+      const kills: Json[] = d.killEvents ?? [];
+      const deaths: Json[] = d.deathEvents ?? [];
+      const dist = (e: Json) => (e.position && e.enemyPosition ? Math.hypot(e.position.x - e.enemyPosition.x, e.position.y - e.enemyPosition.y, e.position.z - e.enemyPosition.z) : NaN);
+      const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+      const tally = (xs: Json[], where: (e: Json) => string) => {
+        const m = new Map<string, number>();
+        for (const e of xs) m.set(where(e), (m.get(where(e)) ?? 0) + 1);
+        return [...m].sort((a, b) => b[1] - a[1]).map(([callout, n]) => ({ callout, n }));
+      };
+      const side = (team: number) => {
+        const k = kills.filter((e) => e.teamNumber === team);
+        const de = deaths.filter((e) => e.teamNumber === team);
+        const spots = new Map<string, { kills: Json[]; deaths: Json[] }>();
+        const slot = (c: string) => spots.get(c) ?? spots.set(c, { kills: [], deaths: [] }).get(c)!;
+        for (const e of k) slot(at(e.position)).kills.push(e);
+        for (const e of de) slot(at(e.position)).deaths.push(e);
+        return {
+          kills: k.length,
+          deaths: de.length,
+          spots: [...spots]
+            .map(([callout, v]) => ({
+              callout,
+              kills: v.kills.length,
+              deaths: v.deaths.length,
+              kd: v.deaths.length ? Math.round((v.kills.length / v.deaths.length) * 100) / 100 : null,
+              avg_distance: avg([...v.kills, ...v.deaths].map(dist).filter(Number.isFinite)),
+            }))
+            .sort((a, b) => b.kills + b.deaths - (a.kills + a.deaths)),
+          enemies_killed_at: tally(k, (e) => at(e.enemyPosition)).slice(0, 5),
+          killed_from: tally(de, (e) => at(e.enemyPosition)).slice(0, 5),
+        };
+      };
+      return {
+        map: name,
+        filters: filtersUsed(f),
+        period: d.filters?.currentPeriod ?? null,
+        callouts: hulls ? "CS2 place names" : "not available for this map (positions not named)",
+        note: COMPUTED_NOTE,
+        t: side(SIDE.t),
+        ct: side(SIDE.ct),
       };
     },
   );

@@ -32,7 +32,7 @@ async function connect(mode: "off" | "on" | "login", opts: Partial<ToolContext> 
     internal:
       mode === "off"
         ? undefined
-        : new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0, sessionToken: mode === "login" ? TOKEN : undefined }),
+        : new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0, sessionToken: mode === "login" ? TOKEN : undefined, calloutsUrl: `${internal.url}/callouts.json` }),
     ...opts,
   });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -57,7 +57,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
-  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_flash_stats", "get_personal_bests",
+  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_flash_stats", "get_personal_bests",
   "get_sessions",
 ];
 
@@ -269,6 +269,20 @@ describe("unofficial, with login", () => {
     assert.deepEqual(f.thrown, { flashbangs: 3, blinded_enemies: 3, blinded_teammates: 1, flashes_that_hit_an_enemy: 2, flashes_that_hit_nobody: 0, avg_blind_duration_when_hit: 2.5, flash_assists: 1, after_plant: 1 });
     assert.deepEqual(f.got_blinded, { total: 2, by_enemies: 1, by_teammates: 1 });
     assert.equal(f.matches, 2);
+  });
+
+  test("get_position_stats: kills and deaths per callout and side", async () => {
+    const p = await call(await connect("login"), "get_position_stats", { map: "nuke", economy: "full_buy" });
+    assert.equal(p.callouts, "CS2 place names");
+    assert.deepEqual(p.filters, { economy: "full_buy" });
+    assert.deepEqual(p.t, { kills: 1, deaths: 0, spots: [{ callout: "Bombsite A", kills: 1, deaths: 0, kd: null, avg_distance: 100 }], enemies_killed_at: [{ callout: "Lobby", n: 1 }], killed_from: [] });
+    // a position just outside every volume gets the nearest one; far away is "unknown"
+    assert.deepEqual(p.ct.spots, [{ callout: "Bombsite A", kills: 1, deaths: 1, kd: 1, avg_distance: 400 }]);
+    assert.deepEqual(p.ct.enemies_killed_at, [{ callout: "Outside", n: 1 }]);
+    assert.deepEqual(p.ct.killed_from, [{ callout: "unknown", n: 1 }]);
+    const off = await call(await connect("login", { internal: new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0, sessionToken: TOKEN }) }), "get_position_stats", { map: "nuke" });
+    assert.match(off.callouts, /not available/);
+    assert.equal(off.t.spots[0].callout, "unknown");
   });
 
   test("get_sessions", async () => {

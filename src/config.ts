@@ -5,6 +5,8 @@
  * (`npx cs-stats-mcp`) and as a self-hosted HTTP server (Docker).
  */
 
+import { CALLOUTS_URL } from "./callouts.js";
+
 /**
  * There is no mode switch: the server adapts to what is configured.
  *  - A client may send its own key (X-Leetify-Api-Key header or ?leetify_key=
@@ -34,8 +36,17 @@ export interface Config {
   /** Token of a logged-in leetify.com session, for the login tools (LEETIFY_SESSION_TOKEN). */
   sessionToken?: string;
   internalBaseUrl: string;
+  /** Source of the CS2 callout volumes for get_position_stats; empty turns callouts off. */
+  calloutsUrl: string;
   /** Token required by the HTTP endpoint (Bearer header or ?token=). Strongly recommended when the server holds a key. */
   authToken?: string;
+}
+
+/** CS2_CALLOUTS_URL: another source of the callout volumes, or "off". */
+function calloutsUrl(): string {
+  const v = str("CS2_CALLOUTS_URL");
+  if (v === undefined) return CALLOUTS_URL;
+  return v.toLowerCase() === "off" ? "" : v;
 }
 
 function str(name: string): string | undefined {
@@ -110,5 +121,6 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     unofficial,
     sessionToken,
     internalBaseUrl: (str("LEETIFY_INTERNAL_BASE_URL") ?? "https://api.cs-prod.leetify.com").replace(/\/+$/, ""),
+    calloutsUrl: calloutsUrl(),
   };
 }

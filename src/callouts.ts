@@ -1,0 +1,63 @@
+/**
+ * CS2 callouts: the in-game place names ("Mid", "BombsiteA", "TopofMid"…) that the
+ * game itself shows next to a player's name. They are volumes in Valve's map files;
+ * the awpy project (https://github.com/pnxenopoulos/awpy-data) extracts them per CS2
+ * version as convex hulls. They are Valve's map data, so this server doesn't bundle
+ * them: it downloads the file on first use and keeps it for a day.
+ */
+
+/** Default source of the callout volumes: the newest awpy-data release. */
+export const CALLOUTS_URL = "https://github.com/pnxenopoulos/awpy-data/releases/latest/download/callouts.json";
+
+/** A callout volume: a point is inside when n·p <= d holds for every face plane [nx, ny, nz, d]. */
+export interface Hull {
+  name: string;
+  planes: [number, number, number, number][];
+}
+export type CalloutData = Record<string, Hull[]>;
+export interface Point {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Positions up to this far outside every volume (game units) still get the nearest callout. */
+const NEAR = 128;
+
+/** How far a point lies outside a hull (0 or less = inside). */
+function outside(h: Hull, p: Point): number {
+  let worst = -Infinity;
+  for (const [nx, ny, nz, d] of h.planes) worst = Math.max(worst, nx * p.x + ny * p.y + nz * p.z - d);
+  return worst;
+}
+
+/** The callout at a world position: the first volume containing it, else the nearest one close by, else null. */
+export function placeName(hulls: Hull[], p: Point | undefined): string | null {
+  if (!p || ![p.x, p.y, p.z].every(Number.isFinite)) return null;
+  let best: { name: string; off: number } | null = null;
+  for (const h of hulls) {
+    const off = outside(h, p);
+    if (off <= 1e-4) return pretty(h.name);
+    if (off <= NEAR && (!best || off < best.off)) best = { name: h.name, off };
+  }
+  return best ? pretty(best.name) : null;
+}
+
+/** "TopofMid" → "Top of Mid", "CTSpawn" → "CT Spawn", "BombsiteA" → "Bombsite A". */
+export function pretty(name: string): string {
+  return name
+    .replace(/of(?=[A-Z])/g, " of ")
+    .replace(/([a-z])([A-Z0-9])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Downloads the callout file (all maps, about 150 KB). */
+export async function fetchCallouts(url: string, timeoutMs: number): Promise<CalloutData> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`Callout data not available (HTTP ${res.status}).`);
+  const data = (await res.json()) as CalloutData;
+  if (!data || typeof data !== "object") throw new Error("Callout data has an unexpected format.");
+  return data;
+}

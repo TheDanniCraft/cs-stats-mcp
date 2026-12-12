@@ -3,7 +3,7 @@
 An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leetify.com) public CS2 API. Ask your AI assistant things like *"What was my ADR over the last 10 games?"*, *"What's my best map?"* or *"Compare me with my duo partner"*.
 
 - **24 tools on the official API**: one per Leetify endpoint for complete data, plus small focused tools (`get_adr`, `get_kd`, `get_map_stats`, `get_aim_stats`, …) that answer the usual questions in a few hundred tokens.
-- **25 more, opt-in, on Leetify's internal API** (unofficial, see [below](#unofficial-tools-opt-in)): best ranks of all time, crosshair placement vs. average, win chances and premades per match, clutches, opening duels, HLTV rating, highlights, leaderboards, quarterly progress reports and annual recaps and, with a Leetify login on your personal instance, the app's filters (CT/T, economy, played with, labels…), spray control against the ideal path, period comparisons, per-weapon aim, bombsite and flash stats, clubs, focus areas, personal bests, and play sessions.
+- **26 more, opt-in, on Leetify's internal API** (unofficial, see [below](#unofficial-tools-opt-in)): best ranks of all time, crosshair placement vs. average, win chances and premades per match, clutches, opening duels, HLTV rating, highlights, leaderboards, quarterly progress reports and annual recaps and, with a Leetify login on your personal instance, the app's filters (CT/T, economy, played with, labels…), spray control against the ideal path, period comparisons, per-weapon aim, bombsite and flash stats, kills and deaths per callout (Mid, A Site…), clubs, focus areas, personal bests, and play sessions.
 - **No modes to pick**: set your key and Steam64 ID and it's yours; set only a key for a team or friend group sharing one instance; set neither for an open endpoint where everyone brings their own key. Without a configured player, each user says who they are once per session with `set_context`.
 - **stdio and HTTP**: run it locally via `npx`, or self-host it as a Streamable HTTP endpoint (Docker, Coolify, MetaMCP…).
 
@@ -103,6 +103,7 @@ Leetify limits each API key to **60 requests per minute and 10,000 per day**. So
 | `MCP_AUTH_TOKEN` | – | Token required on `/mcp` (Bearer header or `?token=`). Strongly recommended whenever `LEETIFY_API_KEY` is set. |
 | `LEETIFY_UNOFFICIAL` | `false` | `true` turns on the [unofficial tools](#unofficial-tools-opt-in) on Leetify's internal API. |
 | `LEETIFY_SESSION_TOKEN` | – | Token of a logged-in leetify.com session, for the login tools. Needs `LEETIFY_UNOFFICIAL=true` and `LEETIFY_STEAM64_ID` (the same player). |
+| `CS2_CALLOUTS_URL` | awpy-data, latest release | Where `get_position_stats` gets the CS2 callout volumes from; `off` turns the names off. |
 | `LEETIFY_INTERNAL_BASE_URL` | `https://api.cs-prod.leetify.com` | Base URL of Leetify's internal API. |
 
 ## Tools
@@ -177,6 +178,7 @@ All stats tools below take the app's filters: `side` (CT/T), `economy` (pistol, 
 | `get_round_situations` | Clutches 1v1 to 1v5 (win %, kills, saves, clutch rating), 5v4/4v5 rounds won, opening duels (attempts, success, traded, best weapon) and opening rating per side. Same filters. |
 | `get_map_overview` | Per map: games, win %, CT and T round win %, change from the previous period. Same filters. |
 | `get_map_details` | One map in depth: bombsite take/hold/retake/after-plant attempts and success per site, kills and deaths per side with the average distance to the enemy, CT/T win rates. |
+| `get_position_stats` | Where on a map you get your kills and die, per callout and side (e.g. "most kills as CT from Catwalk, most deaths on A Site"): kills, deaths, K/D and duel distance per spot, and where the enemies stood. Callouts are CS2's own place names, see below. |
 | `get_flash_stats` | Your flashbangs on a map: enemies and teammates blinded, blind time, flashes that hit nobody, assists, after-plant flashes; how often you got blinded and by whom. |
 | `get_spray_control` | AK-47, M4A4, M4A1-S: Leetify's ideal spray path per bullet next to yours, the deviation per bullet and per phase (1-10, 11-20, 21-30) and relative to the recoil, so the assistant can say where the spray drifts. |
 | `get_period_comparison` | Aim and utility (aim rating, crosshair placement, Time to Damage, time to kill, first bullet and spray accuracy, counter-strafing, wasted ammo, KAST, flashes, HE, unused utility) in two periods side by side, by default Leetify's, or any dates (e.g. before/after a sensitivity change). |
@@ -189,6 +191,8 @@ All stats tools below take the app's filters: `side` (CT/T), `economy` (pistol, 
 | `get_sessions` | Your play sessions (matches played back to back): duration, wins/losses, the matches, and the rank change and rating of everyone in the session. |
 
 Looking at other players' filtered stats is a Leetify Pro feature ("spectating") and isn't supported.
+
+**Callouts.** Leetify only gives positions (coordinates). `get_position_stats` names them with CS2's own place names, the ones the game shows next to a player's name. They come from Valve's map files, extracted per CS2 version by the open-source [awpy](https://github.com/pnxenopoulos/awpy-data) project. The server downloads that file (about 150 KB, all maps) from awpy-data's latest GitHub release on first use and keeps it for a day; it is not part of this package. Without it, the positions are listed as unknown.
 
 **Getting the session token.** Log in on leetify.com, open the browser's developer tools (F12), go to *Network*, reload, click any request to `api.cs-prod.leetify.com` (e.g. `myself`) and copy the value of its `Authorization` request header without the word `Bearer`. On a phone without developer tools, an app or bookmarklet that records network traffic (a HAR file) works too. Treat the token like a password: it gives full access to your Leetify account. It has no expiry date (a JWT without `exp`; a token issued 11 days earlier still worked after a new login), and there is no refresh flow to follow. If Leetify ever rejects it, the tools say so and you copy a new one. The server only sends it to `api.cs-prod.leetify.com` and never logs it.
 
