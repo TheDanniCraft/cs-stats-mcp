@@ -7,7 +7,7 @@ An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leeti
 - **Multi-user mode**: a shared instance without a "me": every lookup names its player, and users can bring their own Leetify key.
 - **stdio and HTTP**: run it locally via `npx`, or self-host it as a Streamable HTTP endpoint (Docker, Coolify, MetaMCP…).
 
-> Unofficial project, not affiliated with or endorsed by Leetify.
+**Data Provided by [Leetify](https://leetify.com/).** This is an unofficial community project, not affiliated with, sponsored or endorsed by Leetify. Use of the Leetify API is subject to Leetify's [Developer Guidelines](https://leetify.com/blog/leetify-api-developer-guidelines/).
 
 ## Requirements
 
@@ -77,7 +77,7 @@ Clients connect to `https://your-host/mcp` with the header `Authorization: Beare
 
 In multi mode the `player` argument is marked as required in every tool schema, so the assistant asks for a Steam64 ID or profile link instead of guessing who "me" is. The Leetify API itself has no "me" endpoint: keys belong to an application, not to a player.
 
-Leetify does not publish rate limits in its responses. Responses are cached in memory (`LEETIFY_CACHE_TTL_SECONDS`), and in multi mode clients can use their own keys. Check Leetify's developer terms before offering a public instance.
+Leetify limits each API key to **60 requests per minute and 10,000 per day**. Some tools make several requests (e.g. `compare_players`, `get_recent_teammates`), so a public instance with one shared key runs into these limits quickly: prefer letting clients use their own keys. Responses are cached in memory (`LEETIFY_CACHE_TTL_SECONDS`).
 
 ## Configuration
 
@@ -87,7 +87,7 @@ Leetify does not publish rate limits in its responses. Responses are cached in m
 | `LEETIFY_API_KEY` | – | Leetify API key. Required in single mode; optional in multi mode if clients send their own. |
 | `LEETIFY_STEAM64_ID` | – | Single mode: main player, used whenever a tool is called without `player`. Not allowed in multi mode. |
 | `LEETIFY_ALLOW_OTHER_PLAYERS` | `true` | Single mode: `false` restricts lookups to the main player. |
-| `LEETIFY_CACHE_TTL_SECONDS` | `60` | In-memory cache for Leetify responses. `0` disables it. |
+| `LEETIFY_CACHE_TTL_SECONDS` | `60` | In-memory cache for Leetify responses, max `28800` (8 h, per Leetify's guidelines). `0` disables it. Nothing is ever written to disk. |
 | `LEETIFY_TIMEOUT_MS` | `15000` | Timeout per Leetify request. |
 | `LEETIFY_API_BASE_URL` | `https://api-public.cs-prod.leetify.com` | API base URL. |
 | `MCP_TRANSPORT` | `stdio` | `stdio` or `http` (also `--http` / `--transport=http`). |
@@ -128,6 +128,8 @@ Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leeti
 | `get_recent_teammates` | Who you've played with most, with names and Premier rating. |
 
 ## Notes on the data
+
+- Every tool result ends with "Data Provided by Leetify" and a "View on Leetify" link to the profile or match, as Leetify's guidelines require. The server instructions ask the assistant to keep that credit and Leetify's metric names and scales.
 
 - Per-match data covers a player's **last 100 matches**. Lifetime numbers come from the profile.
 - ADR, K/D and HS% over several matches are computed from totals (damage / rounds, kills / deaths), not by averaging per-match values.

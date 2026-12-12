@@ -20,7 +20,37 @@ export interface ToolContext {
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
-const ok = (data: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
+/**
+ * Leetify's developer guidelines require crediting "Data Provided by Leetify"
+ * and linking back with "View on Leetify" wherever their data is shown.
+ */
+const ok = (data: unknown): ToolResult => {
+  const links = leetifyLinks(data);
+  const credit = [
+    "Data Provided by Leetify (https://leetify.com/)",
+    ...links.map((l) => `View on Leetify: ${l}`),
+  ].join("\n");
+  return { content: [{ type: "text", text: JSON.stringify(data) }, { type: "text", text: credit }] };
+};
+
+/** "View on Leetify" links for the first player and match found in a result. */
+function leetifyLinks(data: unknown): string[] {
+  let steam64: string | undefined;
+  let gameId: string | undefined;
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 2 || v === null || typeof v !== "object") return;
+    if (Array.isArray(v)) return v.slice(0, 1).forEach((x) => walk(x, depth + 1));
+    const o = v as Record<string, unknown>;
+    if (!steam64 && typeof o.steam64_id === "string") steam64 = o.steam64_id;
+    if (!gameId && typeof o.game_id === "string") gameId = o.game_id;
+    for (const x of Object.values(o)) walk(x, depth + 1);
+  };
+  walk(data, 0);
+  const out: string[] = [];
+  if (steam64) out.push(`https://leetify.com/app/profile/${steam64}`);
+  if (gameId) out.push(`https://leetify.com/app/match-details/${gameId}`);
+  return out;
+}
 const fail = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
 function handle<A>(fn: (args: A) => Promise<unknown>) {

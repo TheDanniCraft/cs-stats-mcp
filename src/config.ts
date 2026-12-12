@@ -52,6 +52,17 @@ function int(name: string, fallback: number): number {
   return n;
 }
 
+/** Leetify's developer guidelines allow temporary caching of API responses for at most 8 hours. */
+const MAX_CACHE_TTL_SECONDS = 8 * 60 * 60;
+
+function cacheTtl(): number {
+  const ttl = int("LEETIFY_CACHE_TTL_SECONDS", 60);
+  if (ttl > MAX_CACHE_TTL_SECONDS) {
+    throw new Error(`LEETIFY_CACHE_TTL_SECONDS may be at most ${MAX_CACHE_TTL_SECONDS} (8 hours, per Leetify's developer guidelines), got ${ttl}.`);
+  }
+  return ttl;
+}
+
 export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
   const transportArg = argv.find((a) => a.startsWith("--transport="))?.split("=")[1];
   const transport = (transportArg ?? str("MCP_TRANSPORT") ?? (argv.includes("--http") ? "http" : "stdio")).toLowerCase();
@@ -81,7 +92,7 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     allowOtherPlayers,
     baseUrl: (str("LEETIFY_API_BASE_URL") ?? "https://api-public.cs-prod.leetify.com").replace(/\/+$/, ""),
     timeoutMs: int("LEETIFY_TIMEOUT_MS", 15_000),
-    cacheTtlMs: int("LEETIFY_CACHE_TTL_SECONDS", 60) * 1000,
+    cacheTtlMs: cacheTtl() * 1000,
     transport,
     host: str("HOST") ?? "127.0.0.1",
     port: int("PORT", 3000),

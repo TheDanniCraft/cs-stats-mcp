@@ -200,13 +200,13 @@ export class LeetifyClient {
 
     if (!res.ok) {
       const body = (await res.text().catch(() => "")).slice(0, 300);
-      throw new LeetifyError(explain(res.status, path, body), res.status);
+      throw new LeetifyError(explain(res.status, path, body, res.headers.get("retry-after")), res.status);
     }
     return json ? res.json() : res.text();
   }
 }
 
-function explain(status: number, path: string, body: string): string {
+function explain(status: number, path: string, body: string, retryAfter: string | null): string {
   switch (status) {
     case 401:
     case 403:
@@ -216,7 +216,8 @@ function explain(status: number, path: string, body: string): string {
         ? "Player not found on Leetify. The player may not have a Leetify account, or the Steam64 ID is wrong."
         : "Match not found on Leetify.";
     case 429:
-      return "Leetify API rate limit reached. Wait a moment and try again.";
+      // Leetify allows 60 requests/minute and 10,000/day per API key.
+      return `Leetify API rate limit reached (60 requests/minute, 10,000/day per key).${retryAfter ? ` Try again in ${retryAfter} seconds.` : " Try again later."}`;
     default:
       return `Leetify API error ${status} on ${path}${body ? `: ${body}` : ""}`;
   }
