@@ -1,15 +1,25 @@
 name: Publish to npm
 
-# Runs only when a GitHub release is published (the release tag must match the
-# version in package.json, e.g. tag v0.1.0 for version 0.1.0), so every npm
-# version has a GitHub release. The version is staged on npm and published once
-# approved on npmjs.com.
+# Every npm version gets a GitHub release:
+#  - Publishing a GitHub release runs this workflow (the release tag must match
+#    the version in package.json, e.g. tag v0.1.0 for version 0.1.0).
+#  - Starting it by hand (Actions → Publish to npm → Run workflow, on master)
+#    first creates the tag and the GitHub release for the version in
+#    package.json, and only then uploads to npm. A release created by this
+#    workflow does not start it a second time.
+# The version is staged on npm and published once approved on npmjs.com.
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "Release notes (Markdown). Empty: generated from the commits since the last release."
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write # create the tag and GitHub release when started by hand
   id-token: write # npm trusted publishing (OIDC) and provenance
 
 jobs:
@@ -24,16 +34,41 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false # never use caching in release builds
       - name: Check tag matches package.json
+        if: github.event_name == 'release'
         run: |
           version=$(node -p "require('./package.json').version")
           if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
             echo "::error::Release tag $GITHUB_REF_NAME does not match package.json version $version"
             exit 1
           fi
+      - name: Check branch
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master'
+        run: |
+          echo "::error::Start the publish workflow on master."
+          exit 1
       # Staged publishing needs npm 11.15+; the npm bundled with Node may be older.
       - run: npm install -g npm@12
       - run: npm ci
       - run: npm test
+      - name: Create GitHub release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          if git fetch -q origin "refs/tags/$tag:refs/tags/$tag" 2> /dev/null; then
+            # The tag exists: only a re-run for the same commit may go on.
+            if [ "$(git rev-parse "$tag^{commit}")" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $tag already exists on another commit. Bump the version in package.json first."
+              exit 1
+            fi
+            gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --verify-tag --title "$tag" --generate-notes
+          elif [ -n "$NOTES" ]; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes "$NOTES"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --generate-notes
+          fi
       # Uploads the version to npm's staging area. It goes live once a maintainer
       # approves it under "Staged Packages" on npmjs.com (with 2FA).
       - run: npm stage publish

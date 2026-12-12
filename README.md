@@ -229,7 +229,7 @@ Behind a corporate HTTP proxy, run Node 22.21+ with `NODE_USE_ENV_PROXY=1` so `f
 Releases are published to npm by GitHub Actions with [trusted publishing](https://docs.npmjs.com/trusted-publishers) and [staged publishing](https://docs.npmjs.com/staged-publishing) (no npm token; provenance is attached automatically):
 
 1. Bump the version: `npm version patch` (or `minor` / `major`), then `git push --follow-tags`.
-2. Create a GitHub release for that tag (`vX.Y.Z`). Publishing the release is the only way the workflow runs, so every npm version has a GitHub release. It checks that the tag matches `package.json`, runs the tests and stages the version on npm.
+2. Either create a GitHub release for that tag (`vX.Y.Z`), or start *Actions → Publish to npm → Run workflow* on `master` (optionally with release notes; otherwise they are generated from the commits). Started by hand, the workflow creates the tag and the GitHub release itself before it uploads anything, so every npm version has a GitHub release. It checks the version, runs the tests and stages the version on npm.
 3. Approve it on npmjs.com under *Account → Staged Packages* (needs 2FA). Only then does it go live.
 
 ## License
