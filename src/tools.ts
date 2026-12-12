@@ -238,7 +238,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get skill ratings",
       description:
-        "Leetify skill ratings of a player: aim, positioning, utility (0-100 scores) and clutch, opening, CT and T Leetify rating (raw Leetify values)." + " " + PROFILE_UNITS,
+        "Leetify skill ratings of a player: aim, positioning, utility (0-100 scores) and clutch, opening, CT and T Leetify Rating (raw values; the app shows them ×100 with a sign, e.g. clutch 0.0967 → '+9.67')." + " " + PROFILE_UNITS,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
