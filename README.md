@@ -64,7 +64,7 @@ Put a reverse proxy with HTTPS in front of it (Coolify, Caddy, Traefik…). Clie
 | | Header | or URL parameter |
 |---|---|---|
 | `MCP_AUTH_TOKEN`, if set | `Authorization: Bearer <token>` | `?token=<token>` |
-| Leetify key, if the server has none | `X-Leetify-Api-Key: <key>` | `?leetify_key=<key>` |
+| Leetify key (required if the server has none, optional otherwise) | `X-Leetify-Api-Key: <key>` | `?leetify_key=<key>` |
 
 Example: `https://your-host/mcp?leetify_key=abc123`. Both ways are encrypted over HTTPS. Headers are preferable where possible: URLs tend to end up in proxy access logs and in the client's settings in plain text. This server itself never logs URLs or keys.
 
@@ -80,17 +80,17 @@ There is no mode switch: the server adapts to which of `LEETIFY_API_KEY` and `LE
 | set | – | A team or friend group sharing one instance | One shared key; each person says who they are once per session with `set_context`. Protect it with `MCP_AUTH_TOKEN`. |
 | – | – | An open endpoint (HTTP only) | Every client brings its own key (header or URL, see above) and uses `set_context`. |
 
-A key in the server config always wins: keys sent by clients are then ignored, so nobody can swap in another one. `set_context` takes the slug of the user's Steam custom URL (the `name` in `steamcommunity.com/id/name`) or, if they have none, their Steam64 ID; it lives in memory for that session only. Until it is called, a tool without `player` returns an error that tells the assistant to ask the user. The Leetify API itself has no "me" endpoint: keys belong to an application, not to a player.
+A key sent by a client always takes precedence over the server's. Every Leetify key reads the same public data, so this changes nothing about what can be seen; it only moves that client's requests onto its own rate limit. `set_context` takes the slug of the user's Steam custom URL (the `name` in `steamcommunity.com/id/name`) or, if they have none, their Steam64 ID; it lives in memory for that session only. Until it is called, a tool without `player` returns an error that tells the assistant to ask the user. The Leetify API itself has no "me" endpoint: keys belong to an application, not to a player.
 
 `LEETIFY_ALLOW_OTHER_PLAYERS=false` (with `LEETIFY_STEAM64_ID`) restricts lookups to that one player.
 
-Leetify limits each API key to **60 requests per minute and 10,000 per day**. Some tools make several requests (e.g. `compare_players`, `get_recent_teammates`), so a shared key suits a small group; an open endpoint should let every client use its own. Responses are cached in memory (`LEETIFY_CACHE_TTL_SECONDS`).
+Leetify limits each API key to **60 requests per minute and 10,000 per day**. Some tools make several requests (e.g. `compare_players`, `get_recent_teammates`), so a shared key suits a small group; members who hit the limit can send their own key. Responses are cached in memory (`LEETIFY_CACHE_TTL_SECONDS`).
 
 ## Configuration
 
 | Variable | Default | Description |
 |---|---|---|
-| `LEETIFY_API_KEY` | – | Leetify API key used for every request. Required for stdio; without it (HTTP only) clients send their own. See [Setups](#setups). |
+| `LEETIFY_API_KEY` | – | Leetify API key, used for clients that don't send their own. Required for stdio; without it (HTTP only) clients must send theirs. See [Setups](#setups). |
 | `LEETIFY_STEAM64_ID` | – | The player who is "me" (Steam64 ID or Steam custom URL name). Without it, `set_context` is offered. |
 | `LEETIFY_ALLOW_OTHER_PLAYERS` | `true` | `false` restricts lookups to `LEETIFY_STEAM64_ID`. |
 | `LEETIFY_CACHE_TTL_SECONDS` | `60` | In-memory cache for Leetify responses, max `28800` (8 h, per Leetify's guidelines). `0` disables it. Nothing is ever written to disk. |

@@ -30,17 +30,17 @@ Leetify's developer guidelines apply to how you present results: credit the data
 ${UNITS_GUIDE}`;
 }
 
-/** @param clientKey the Leetify key the client sent when opening its session (used only if the server has none). */
+/** @param clientKey the Leetify key the client sent when opening its session; it takes precedence over the server's. */
 function buildServer(config: Config, clientKey?: string): McpServer {
   const server = new McpServer({ name: "cs-stats-mcp", version: VERSION }, { instructions: instructions(config) });
   registerTools(server, {
     client: new LeetifyClient({
-      apiKey: config.apiKey ?? clientKey,
+      apiKey: clientKey ?? config.apiKey,
       baseUrl: config.baseUrl,
       timeoutMs: config.timeoutMs,
       cacheTtlMs: config.cacheTtlMs,
     }),
-    keySource: config.apiKey ? "server" : "client",
+    keySource: clientKey ? "client" : "server",
     defaultPlayer: config.defaultPlayer,
     allowOtherPlayers: config.allowOtherPlayers,
   });
@@ -112,10 +112,10 @@ function runHttp(config: Config) {
         if (sessionId) return json(res, 404, rpcError("Session not found or expired. Start a new session."));
         if (!isInitializeRequest(body)) return json(res, 400, rpcError("No session. Send an initialize request first."));
 
-        // A key in the server config always wins, so clients can't swap in another one.
-        // Without one, the client brings its own: header, or URL parameter for clients
-        // that can't set headers (e.g. custom connectors in chat apps).
-        const clientKey = config.apiKey ? undefined : header(req, "x-leetify-api-key") ?? param(url, "leetify_key");
+        // A key sent by the client takes precedence: every Leetify key reads the same public
+        // data, so this only moves the requests onto the client's own rate limit. Header, or
+        // URL parameter for clients that can't set headers (e.g. custom connectors in chat apps).
+        const clientKey = header(req, "x-leetify-api-key") ?? param(url, "leetify_key");
         if (!config.apiKey && !clientKey) {
           return json(res, 401, rpcError("Send your Leetify API key in the X-Leetify-Api-Key header or as ?leetify_key=<key> in the URL (get one at https://leetify.com/app/developer)."));
         }
@@ -160,7 +160,7 @@ function runHttp(config: Config) {
 }
 
 function describe(config: Config): string {
-  const key = config.apiKey ? "Leetify key from config" : "clients bring their own Leetify key";
+  const key = config.apiKey ? "Leetify key from config (clients may send their own)" : "clients bring their own Leetify key";
   const me = config.defaultPlayer ? `"me" = ${config.defaultPlayer}` : '"me" set per session via set_context';
   return `${key}; ${me}`;
 }

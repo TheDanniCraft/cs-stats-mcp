@@ -7,15 +7,17 @@
 
 /**
  * There is no mode switch: the server adapts to what is configured.
- *  - LEETIFY_API_KEY set: every client uses this key (your own npx setup, or a
- *    team instance with one shared key). Keys sent by clients are ignored.
- *  - LEETIFY_API_KEY not set (HTTP only): every client brings its own key in the
- *    X-Leetify-Api-Key header or the ?leetify_key= URL parameter.
+ *  - A client may send its own key (X-Leetify-Api-Key header or ?leetify_key=
+ *    URL parameter); it takes precedence. Every Leetify key reads the same
+ *    public data, so this only spreads the rate limits.
+ *  - LEETIFY_API_KEY is used for clients that send none (your own npx setup, or
+ *    a team instance with one shared key). Without it (HTTP only), clients must
+ *    send theirs.
  *  - LEETIFY_STEAM64_ID set: that player is "me". Otherwise each session says who
  *    "me" is with set_context, which is kept in memory for that session only.
  */
 export interface Config {
-  /** Leetify public API key used for every request. Without it, clients send their own. */
+  /** Leetify public API key, used when a client sends none. Without it, clients must send their own. */
   apiKey?: string;
   /** The player ("me") used whenever a tool is called without a player. Without it, set_context sets it per session. */
   defaultPlayer?: string;
