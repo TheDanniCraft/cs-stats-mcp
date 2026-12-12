@@ -253,7 +253,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get ranks",
       description:
-        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). null or 0 means unranked.`,
+        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). null or 0 means no rank this season (not played yet or expired); past-season ranks are not in the API.`,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
