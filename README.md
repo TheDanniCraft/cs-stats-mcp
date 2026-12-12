@@ -184,7 +184,7 @@ All stats tools below take the app's filters: `side` (CT/T), `economy` (pistol, 
 | `get_period_comparison` | Aim and utility (aim rating, crosshair placement, Time to Damage, time to kill, first bullet and spray accuracy, counter-strafing, wasted ammo, KAST, flashes, HE, unused utility) in two periods side by side, by default Leetify's, or any dates (e.g. before/after a sensitivity change). |
 | `get_weapon_stats` | Aim per weapon over the last 100 matches: accuracy, headshot and spray accuracy, counter-strafing, crosshair placement, Time to Damage. |
 | `get_personal_bests` | Your Leetify records (best ADR, most kills, best aim rating, win streak…) with the match each happened in. |
-| `get_club` | Your Leetify club: members and ranks, this week's club leaderboard, club map stats. |
+| `get_club` | Your Leetify club: members and ranks, this week's club leaderboard, the club's records (best value per stat and map, and who holds it), club map stats. |
 | `get_focus_areas` | The skills Leetify suggests improving, with your score, goal score and importance, and your goal rank. |
 | `search_players` | Find players by name, as in the app's search bar. |
 | `get_account_match_history` | The app's match list (about 120 matches) with rank changes and HLTV rating. |

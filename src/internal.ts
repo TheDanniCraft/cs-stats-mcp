@@ -170,6 +170,11 @@ export class InternalClient {
     return this.get(`/club/${encodeURIComponent(clubId)}/map-stats/all-maps`, undefined, true);
   }
 
+  /** The club's records (best value per stat and map) with who holds them. */
+  clubBests(clubId: string): Promise<Json> {
+    return this.get(`/club/${encodeURIComponent(clubId)}/club-bests`, undefined, true);
+  }
+
   /** Aim and utility stats per game for two periods, plus spray patterns (ideal vs. the player's). */
   aimByPeriods(filters: Record<string, unknown>): Promise<Json> {
     return this.get("/v2/aim/by-periods", new URLSearchParams({ filters: JSON.stringify(filters) }), true);

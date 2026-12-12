@@ -123,6 +123,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === "/user/game-filters") return send(200, { availableClubMembers: { [CLUB]: [] }, availableLabels: [{ id: "label-1", name: "Stack" }] });
     if (p === `/clubs/info/${CLUB}`) return send(200, { id: CLUB, name: "Test Club", tag: "TC", members: [{ steamNickname: "Test Player", steam64Id: ME, role: "owner", ranks: [{ type: "premier", skillLevel: 13214 }, { type: "de_nuke", skillLevel: 0 }] }] });
     if (p.startsWith(`/club/${CLUB}/leaderboards/week/`)) return send(200, { from: "2026-01-05T07:00:00.000Z", to: "2026-01-12T06:59:59.999Z", players: [{ steam64Id: ME, leetifyRating: 0.02, ranks: [] }, { steam64Id: OTHER, leetifyRating: 0.05, ranks: [] }] });
+    if (p === `/club/${CLUB}/club-bests`) return send(200, { clubBests: [{ mapName: "de_nuke", skillId: "kills", value: 35, steamNickname: "Test Player", steam64Id: ME, steamAvatarUrl: "x", gameId: GAME, matchResult: "win", scores: [13, 7], gameFinishedAt: "2026-01-01T20:00:00.000Z" }] });
     if (p === `/club/${CLUB}/map-stats/all-maps`) return send(200, { fiveVsFourRoundsPlayed: 10, filters, availableMapNames: [] });
     if (p === `/available-progress-reports/${ME}`) return send(200, [{ year: 2025, quarter: "q4" }, { year: 2026, quarter: "q1" }, { year: 2025, quarter: "annual" }]);
     if (p === `/progress-report/2026/q1/${ME}`) {

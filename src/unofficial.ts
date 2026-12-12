@@ -529,7 +529,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     "login",
     {
       title: "Get club",
-      summary: "A Leetify club the account is in: members with their ranks, this week's club leaderboard (Leetify Rating), and the club's map stats (5v4/4v5 rounds, CT/T rounds won, results).",
+      summary: "A Leetify club the account is in: members with their ranks, this week's club leaderboard (Leetify Rating), the club's records (best value per stat and map, and who holds it), and the club's map stats (5v4/4v5 rounds, CT/T rounds won, results).",
       details: "Without club_id the account's first club is used; \"clubs\" lists all club IDs. week takes any date inside the wanted week (default: this week). leetifyRating is raw (show ×100 with a sign); null means no matches that week.",
       inputSchema: {
         club_id: z.string().optional().describe("Club ID (UUID). Omit for the account's first club."),
@@ -542,10 +542,11 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       if (!id) throw new LeetifyError("The Leetify account is not in any club.");
       const at = week ? new Date(week) : new Date();
       if (Number.isNaN(at.getTime())) throw new LeetifyError(`"${week}" is not a date.`);
-      const [info, board, maps] = await Promise.all([
+      const [info, board, maps, bests] = await Promise.all([
         internal!.clubInfo(id),
         internal!.clubWeek(id, at.toISOString()).catch(() => null),
         internal!.clubMapStats(id).catch(() => null),
+        internal!.clubBests(id).catch(() => null),
       ]);
       const { filters: _f, availableMapNames: _m, ...mapStats } = maps ?? {};
       return {
@@ -559,6 +560,9 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
             .sort((a: Json, b: Json) => (b.leetifyRating ?? -9) - (a.leetifyRating ?? -9))
             .map((p: Json) => ({ steamNickname: p.steamNickname, steam64Id: p.steam64Id, leetifyRating: p.leetifyRating, ranks: ranked(p.ranks) })),
         },
+        records: bests
+          ? (bests.clubBests ?? []).map((b: Json) => ({ stat: b.skillId, value: b.value, map: b.mapName, steamNickname: b.steamNickname, steam64Id: b.steam64Id, matchResult: b.matchResult, scores: b.scores, gameId: b.gameId, gameFinishedAt: b.gameFinishedAt }))
+          : null,
         map_stats: maps ? mapStats : null,
       };
     },

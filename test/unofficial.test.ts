@@ -338,6 +338,7 @@ describe("unofficial, with login", () => {
     assert.deepEqual(data.members[0].ranks, [{ type: "premier", skillLevel: 13214 }]);
     assert.deepEqual(data.week.players.map((p: { steam64Id: string }) => p.steam64Id), [OTHER, ME]);
     assert.equal(data.map_stats.filters, undefined);
+    assert.deepEqual(data.records[0], { stat: "kills", value: 35, map: "de_nuke", steamNickname: "Test Player", steam64Id: ME, matchResult: "win", scores: [13, 7], gameId: "g1", gameFinishedAt: "2026-01-01T20:00:00.000Z" });
   });
 
   test("get_focus_areas, search_players, get_account_match_history", async () => {
