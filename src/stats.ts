@@ -71,9 +71,10 @@ export function aggregate(ms: PlayerMatch[]) {
     kd_ratio: round(deaths ? kills / deaths : kills, 2),
     total_hs_kills: hs,
     hs_kill_share: round(kills ? hs / kills : 0),
-    avg_leetify_rating: round(avg(ms, (m) => m.me.leetify_rating)),
-    avg_ct_leetify_rating: round(avg(ms, (m) => m.me.ct_leetify_rating)),
-    avg_t_leetify_rating: round(avg(ms, (m) => m.me.t_leetify_rating)),
+    // Weighted by rounds, like Leetify: over a player's last 30 matches this reproduces the
+    // profile's ranks.leetify exactly. CT/T averages are left out: the API has no per-side
+    // round counts to weight them with (Leetify's own CT/T values are in get_ratings).
+    leetify_rating: round(sum(ms, (m) => m.me.leetify_rating * m.me.rounds_count) / rounds),
     avg_accuracy_enemy_spotted: round(avg(ms, (m) => m.me.accuracy_enemy_spotted)),
     avg_accuracy_head: round(avg(ms, (m) => m.me.accuracy_head)),
     avg_reaction_time: round(avg(ms, (m) => m.me.reaction_time)),
@@ -102,7 +103,7 @@ export function byMap(ms: PlayerMatch[]) {
         dpr: a.dpr,
         kd_ratio: a.kd_ratio,
         hs_kill_share: a.hs_kill_share,
-        avg_leetify_rating: a.avg_leetify_rating,
+        leetify_rating: a.leetify_rating,
       };
     })
     .sort((a, b) => b.matches - a.matches);

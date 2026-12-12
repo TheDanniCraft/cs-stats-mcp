@@ -117,12 +117,12 @@ Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leeti
 | `get_kd` | K/D ratio, kills, deaths, assists, kills per round. |
 | `get_headshot_rate` | Headshot kills and head accuracy per match, plus the computed headshot kill share. |
 | `get_win_rate` | Result of each match, plus computed wins, losses and win share. |
-| `get_leetify_rating` | Leetify Rating per match (CT and T side too), plus computed averages. |
+| `get_leetify_rating` | Leetify Rating per match (CT and T side too), plus the round-weighted rating over all listed matches. |
 | `get_ratings` | Aim, positioning, utility, clutch, opening ratings. |
 | `get_ranks` | Premier, FACEIT, Wingman, Renown, Competitive per map. |
 | `get_lifetime_stats` | Leetify's long-term averages (reaction time, preaim, spray, counter-strafing, utility, trades…). |
 | `get_stats_summary` | Computed recent form in one call: all of the above plus a per-map breakdown. |
-| `get_map_stats` | Computed per-map breakdown: matches, win share, dpr, K/D, headshot share, average rating. |
+| `get_map_stats` | Computed per-map breakdown: matches, win share, dpr, K/D, headshot share, Leetify Rating. |
 | `get_last_match` | Your line of the latest match plus the full scoreboard. |
 | `compare_players` | Ranks, ratings and recent form of 2-5 players side by side. |
 | `get_recent_teammates` | Who you've played with most, with names and Premier rating. |
@@ -132,7 +132,7 @@ Every `player` argument accepts a Steam64 ID, a Leetify user ID or a Steam/Leeti
 Leetify's guidelines forbid renaming, rescaling or recalculating their metrics, so:
 
 - **Leetify's values are passed through unchanged**, under the API's field names and units: `dpr` is damage per round (ADR), units stay as the API sends them. Careful, they differ between endpoints: per-match shares are fractions (`accuracy_head: 0.056`) and `reaction_time` is in seconds, while profile averages are percentages (`accuracy_head: 11.94`) and `reaction_time_ms` is in milliseconds; the profile `winrate` is a fraction. Ratings keep their own scale.
-- **Anything this server derives itself sits in a `computed` block** with a note saying so: totals and averages over several matches (e.g. `dpr` = total damage / rounds), `win_share`, `hs_kill_share`, per-map breakdowns. The match `outcome` is read from Leetify's team scores.
+- **Anything this server derives itself sits in a `computed` block** with a note saying so: totals and averages over several matches (e.g. `dpr` = total damage / rounds, `leetify_rating` weighted by rounds). Checked against the Leetify app for a real profile: over the same 30 matches, ADR, K/D, kills and deaths per round, HS Kill %, multi-kills, rounds survived, win/loss and the Leetify Rating come out identical, `win_share`, `hs_kill_share`, per-map breakdowns. The match `outcome` is read from Leetify's team scores.
 - The server instructions and tool descriptions tell the assistant how to read and display each unit (e.g. `winrate: 0.39` → "39%", per-match `leetify_rating: 0.166` → "+16.60", `reaction_time_ms` → "Time to Damage", skill group 9 → "Gold Nova III"), so answers look like the Leetify app while the data stays untouched.
 - Every tool result ends with "Data Provided by Leetify" and a "View on Leetify" link to the profile or match. The server instructions ask the assistant to keep that credit and Leetify's metric names and scales.
 - Per-match data covers a player's **last 100 matches**. Lifetime numbers come from the profile.

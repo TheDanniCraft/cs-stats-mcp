@@ -253,7 +253,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get ranks",
       description:
-        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating (already on display scale: 0.78 → "+0.78"). null or 0 means unranked.`,
+        `A player's current ranks: Premier CS Rating, FACEIT level (1-10) and Elo, Wingman and per-map Competitive rank as CS2 skill groups (1 = Silver I … 18 = The Global Elite; show the rank name; only maps with a rank), Renown, and the Leetify Rating of the last 30 matches (already on display scale: 0.78 → "+0.78"). null or 0 means unranked.`,
       inputSchema: { player },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -353,8 +353,8 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   single(
     "get_leetify_rating",
     "Get Leetify Rating",
-    "Leetify Rating per match (leetify_rating, plus CT and T side), as Leetify returns it. The computed values are plain averages across the listed matches.",
-    (a) => ({ avg_leetify_rating: a.avg_leetify_rating, avg_ct_leetify_rating: a.avg_ct_leetify_rating, avg_t_leetify_rating: a.avg_t_leetify_rating }),
+    "Leetify Rating per match (leetify_rating, plus CT and T side), as Leetify returns it. The computed leetify_rating is weighted by rounds, the way Leetify averages it (over the last 30 matches it equals the profile's rating). For Leetify's own CT/T side ratings use get_ratings.",
+    (a) => ({ leetify_rating: a.leetify_rating }),
     (l) => ({ leetify_rating: l.leetify_rating, ct_leetify_rating: l.ct_leetify_rating, t_leetify_rating: l.t_leetify_rating }),
   );
 
@@ -365,7 +365,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get recent form",
       description:
-        "A player's recent form over the last N matches, computed by this server from Leetify's per-match values: wins/losses, damage per round (dpr), K/D, headshot kills, average Leetify Rating, accuracy, reaction time (seconds), preaim, multi-kills and MVPs, plus a per-map breakdown. Units follow the API (shares are fractions)." + " " + PER_MATCH_UNITS,
+        "A player's recent form over the last N matches, computed by this server from Leetify's per-match values: wins/losses, damage per round (dpr), K/D, headshot kills, round-weighted Leetify Rating, accuracy, reaction time (seconds), preaim, multi-kills and MVPs, plus a per-map breakdown. Units follow the API (shares are fractions)." + " " + PER_MATCH_UNITS,
       inputSchema: { player, matches: matchCount(20), map: mapFilter, data_source: sourceFilter },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -380,7 +380,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get stats per map",
       description:
-        "Per-map breakdown (matches, wins, win_share, dpr, kd_ratio, hs_kill_share, average Leetify Rating) computed by this server from the player's recent matches (default: all available, up to 100). Use it for best/worst map questions." + " " + PER_MATCH_UNITS,
+        "Per-map breakdown (matches, wins, win_share, dpr, kd_ratio, hs_kill_share, round-weighted Leetify Rating) computed by this server from the player's recent matches (default: all available, up to 100). Use it for best/worst map questions." + " " + PER_MATCH_UNITS,
       inputSchema: { player, matches: matchCount(100), data_source: sourceFilter },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -411,7 +411,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Compare players",
       description:
-        `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, average Leetify Rating).${ctx.defaultPlayer ? " If only one player is given, they are compared with the main player." : ""}` + " " + PER_MATCH_UNITS,
+        `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, round-weighted Leetify Rating).${ctx.defaultPlayer ? " If only one player is given, they are compared with the main player." : ""}` + " " + PER_MATCH_UNITS,
       inputSchema: {
         players: z.array(z.string()).min(ctx.defaultPlayer ? 1 : 2).max(5).describe("Steam64 IDs, Leetify user IDs or profile URLs."),
         matches: matchCount(20),
@@ -436,7 +436,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
               dpr: a.dpr,
               kd_ratio: a.kd_ratio,
               hs_kill_share: a.hs_kill_share,
-              avg_leetify_rating: a.avg_leetify_rating,
+              leetify_rating: a.leetify_rating,
             };
           } catch (e) {
             form = { error: e instanceof Error ? e.message : String(e) };
