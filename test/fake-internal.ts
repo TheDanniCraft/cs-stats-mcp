@@ -90,7 +90,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const p = url.pathname.replace(/^\/api/, "");
     const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
-    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/)/.test(p);
+    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/|progress-report\/\d+\/annual\/\d+\/squad-awards)/.test(p);
     if (needsLogin && !loggedIn) return send(401, "Unauthorized");
 
     if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
@@ -124,6 +124,33 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === `/clubs/info/${CLUB}`) return send(200, { id: CLUB, name: "Test Club", tag: "TC", members: [{ steamNickname: "Test Player", steam64Id: ME, role: "owner", ranks: [{ type: "premier", skillLevel: 13214 }, { type: "de_nuke", skillLevel: 0 }] }] });
     if (p.startsWith(`/club/${CLUB}/leaderboards/week/`)) return send(200, { from: "2026-01-05T07:00:00.000Z", to: "2026-01-12T06:59:59.999Z", players: [{ steam64Id: ME, leetifyRating: 0.02, ranks: [] }, { steam64Id: OTHER, leetifyRating: 0.05, ranks: [] }] });
     if (p === `/club/${CLUB}/map-stats/all-maps`) return send(200, { fiveVsFourRoundsPlayed: 10, filters, availableMapNames: [] });
+    if (p === `/available-progress-reports/${ME}`) return send(200, [{ year: 2025, quarter: "q4" }, { year: 2026, quarter: "q1" }, { year: 2025, quarter: "annual" }]);
+    if (p === `/progress-report/2026/q1/${ME}`) {
+      return send(200, {
+        meta: { currentYear: 2026, currentQuarter: "q1", steamAvatarUrl: "https://example.invalid/a.jpg" },
+        activity: { currentQuarterGames: [{ matchResult: "win" }, { matchResult: "win" }, { matchResult: "loss" }], previousQuarterGames: [{ matchResult: "tie" }] },
+        identity: { currentQuarterStats: [{ skillId: "reactionTime", score: 87, percentile: 0.9 }] },
+        biggestStatChanges: { stats: [{ skillId: "reactionTime", scoreDifference: 52 }] },
+        rankProgression: { matchmaking: { "11": { null: { currentQuarterGames: [{ skillLevel: 12000, finishedAt: "2026-02-01" }, { skillLevel: 11000, finishedAt: "2026-01-01" }, { skillLevel: 0, finishedAt: "2026-01-15" }], currentQuarterMaxSkillLevel: 12000, previousQuarterMaxSkillLevel: 10000 } } } },
+        maps: {},
+        friends: { friends: [{ steamNickname: "Mate", matchesPlayed: 4, steamAvatarUrl: "https://example.invalid/b.jpg" }] },
+        topHighlights: [],
+      });
+    }
+    if (p === `/progress-report/2025/annual/${ME}`) {
+      return send(200, {
+        meta: { name: "Test Player" },
+        activityChat: { isPublic: false, totalCount: 3, words: [{ word: "nice", count: 3 }] },
+        activityEncounteredPlayers: { uniquePlayers: 500, steam64IdSubset: [OTHER] },
+        bestsBestRanks: { ranks: [{ dataSource: "matchmaking", maxRank: 16000, values: [0, 9000, 16000, 0, 12000] }] },
+        bestsHighlights: { highlights: [] },
+        friends: { friends: [{ steamNickname: "Mate", matchesPlayed: 10 }] },
+      });
+    }
+    if (p === "/sessions/individual") {
+      return send(200, { sessions: [{ startedAt: "2026-01-01T19:00:00.000Z", duration: 3600, dataSource: "matchmaking", matchResults: { win: 1, loss: 0, tie: 0 }, games: [{ id: GAME, mapName: "de_mirage", score: [13, 11], playerStats: [{ hltvRating: 1.2, collectibleAchievements: {} }] }], players: [{ name: "Test Player", steam64Id: ME, rank: 13000, rankChange: 120, totalLeetifyRating: { value: 0.04, avg: 0.01 }, steamAvatarUrl: "x" }], highlights: [] }, { startedAt: "2025-12-30T19:00:00.000Z", games: [], players: [] }] });
+    }
+    if (p === `/progress-report/2025/annual/${ME}/squad-awards`) return send(200, { voteCounts: { max_aim_rating: { [ME]: 2 } }, votes: {}, ownVotes: {}, ownReceivedVotes: [] });
     if (p === "/v2/aim/by-periods") {
       const g = (aim: number, reactionTime: number) => ({ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", playerStats: { aimRating: aim, reactionTime } });
       return send(200, {

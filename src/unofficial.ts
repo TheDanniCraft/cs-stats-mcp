@@ -304,6 +304,106 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     },
   );
 
+  /** Report lists sorted newest first; "annual" after q4 of its year. */
+  const order = (r: { year: number; quarter: string }) => r.year * 10 + (r.quarter === "annual" ? 5 : Number(r.quarter.replace(/\D/g, "")) || 0);
+  async function reportsOf(id: string) {
+    const list = await internal!.availableReports(id).catch((e: unknown) => {
+      if (e instanceof LeetifyError && e.status === 404) return []; // Leetify has no reports for this player
+      throw e;
+    });
+    return [...list].map((r) => ({ year: r.year, quarter: r.quarter })).sort((a, b) => order(b) - order(a));
+  }
+  const notShared = (e: unknown): never => {
+    if (e instanceof LeetifyError && e.status === 404) {
+      throw new LeetifyError("Leetify doesn't show this report: either it doesn't exist (see get_progress_reports), or the player hasn't made it public.");
+    }
+    throw e;
+  };
+  const isMe = async (id: string) => (await h.resolve().then(h.steam64Of).catch(() => undefined)) === id;
+
+  tool(
+    "get_progress_reports",
+    "unofficial",
+    {
+      title: "List progress reports and recaps",
+      summary: "Which Leetify progress reports (one per quarter) and annual recaps (Leetify's year in review, like a \"Wrapped\") exist for a player.",
+      details: 'quarter is "q1" … "q4", or "annual" for the recap. Open one with get_progress_report or get_annual_recap.',
+      inputSchema: { player: h.player },
+    },
+    async ({ player }) => {
+      const id = await steam64(player);
+      return { steam64_id: id, reports: await reportsOf(id) };
+    },
+  );
+
+  tool(
+    "get_progress_report",
+    "unofficial",
+    {
+      title: "Get quarterly progress report",
+      summary: "A player's Leetify progress report for one quarter, compared with the quarter before: strongest skills (score and percentile), biggest stat changes, matches and results, rank progression per mode, per-map results, and how they did with each friend.",
+      details: `"identity" lists skills with a 0-100 score and percentile (0.9 = better than 90% of players). "biggestStatChanges" compares the two quarters per skill (scoreDifference > 0 = improved). Rank progression and activity are summarized by this server from Leetify's per-match lists. Per map: leetifyRatingSum/leetifyRatingRounds is the Leetify Rating, premierRatingSum the CS Rating won or lost. Values keep Leetify's units: reactionTime in ms, *Percentage values 0-100, ratings raw.`,
+      inputSchema: {
+        year: z.number().int().min(2023).describe("Year, e.g. 2026."),
+        quarter: z.enum(["q1", "q2", "q3", "q4"]).describe("Quarter."),
+        player: h.player,
+      },
+    },
+    async ({ year, quarter, player }) => {
+      const id = await steam64(player);
+      const r = await internal!.progressReport(id, year, quarter).catch(notShared);
+      const results = (games: Json[] = []) => ({
+        matches: games.length,
+        win: games.filter((g) => g.matchResult === "win").length,
+        loss: games.filter((g) => g.matchResult === "loss").length,
+        tie: games.filter((g) => g.matchResult === "tie").length,
+      });
+      const { steamAvatarUrl: _a, ...meta } = r.meta ?? {};
+      return {
+        meta,
+        activity: { current_quarter: results(r.activity?.currentQuarterGames), previous_quarter: results(r.activity?.previousQuarterGames) },
+        identity: r.identity,
+        biggestStatChanges: r.biggestStatChanges?.stats ?? [],
+        rank_progression: summarizeRankProgression(r.rankProgression),
+        maps: r.maps,
+        friends: (r.friends?.friends ?? []).map(noAvatar),
+        top_highlights: (r.topHighlights ?? []).map(noAvatar),
+      };
+    },
+  );
+
+  tool(
+    "get_annual_recap",
+    "unofficial",
+    {
+      title: "Get annual recap",
+      summary: "A player's Leetify year in review (like a \"Wrapped\"): matches and results, monthly activity, kills, clutches, opening duels, multi-kills, weapon and play-style breakdown, utility thrown and wasted, time spent blinded, best ranks, top maps, highlights, achievements, friends, players met, chat, and the comparison with the year before.",
+      details: "Percentile fields (0.95 = more than 95% of players) and *AvgUser fields compare the player with the average Leetify user. Best ranks are summarized (latest, best, first and lowest of the year) instead of the full per-match list. Chat words are only included if the player made their recap public, or for the configured player. Ratings are raw (Leetify Rating ×100 with a sign), aim/utility are 0-100 scores, hoursSpentDead is hours, durations in seconds.",
+      inputSchema: {
+        year: z.number().int().min(2023).optional().describe("Year (default: the newest recap there is)."),
+        player: h.player,
+      },
+    },
+    async ({ year, player }) => {
+      const id = await steam64(player);
+      const y = year ?? (await reportsOf(id)).find((r) => r.quarter === "annual")?.year;
+      if (!y) throw new LeetifyError("Leetify has no annual recap for this player yet.");
+      const r = await internal!.progressReport(id, y, "annual").catch(notShared);
+      const { activityEncounteredPlayers: met, activityChat: chat, bestsBestRanks: ranks, bestsHighlights: hl, friends, ...rest } = r;
+      const { steam64IdSubset: _ids, ...encountered } = met ?? {};
+      const showChat = chat && (chat.isPublic || (await isMe(id)));
+      return {
+        year: y,
+        ...rest,
+        activityEncounteredPlayers: encountered,
+        activityChat: showChat ? chat : chat ? { isPublic: false, totalCount: chat.totalCount, note: "Chat details are private." } : null,
+        bestsBestRanks: (ranks?.ranks ?? []).map(({ values, ...k }: Json) => ({ ...k, ...rankSeries(values) })),
+        bestsHighlights: (hl?.highlights ?? []).map(noAvatar),
+        friends: (friends?.friends ?? []).map(noAvatar),
+      };
+    },
+  );
+
   // ── Login (the session token's own account) ──────────────────────────────────
 
   const many = (what: string) => z.array(z.string()).optional().describe(what);
@@ -727,6 +827,53 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
   );
 
   tool(
+    "get_sessions",
+    "login",
+    {
+      title: "Get play sessions",
+      summary: "The player's recent play sessions (matches played in one sitting): when, how long, results, the matches with score and rating, and per teammate the Leetify Rating of the session vs. their average, rank and rank change, and awards.",
+      details: `duration is seconds. totalLeetifyRating/ctLeetifyRating/tLeetifyRating have "value" (this session) and "avg" (the player's usual), raw (×100 with a sign). ${INTERNAL_UNITS}`,
+      inputSchema: { sessions: z.number().int().min(1).max(50).optional().describe("How many of the newest sessions (default 5).") },
+    },
+    async ({ sessions }) => {
+      const list = (await internal!.sessions()).sessions ?? [];
+      return list.slice(0, sessions ?? 5).map((x: Json) => ({
+        startedAt: x.startedAt,
+        duration: x.duration,
+        dataSource: x.dataSource,
+        matchResults: x.matchResults,
+        matches: (x.games ?? []).map((g: Json) => {
+          const { collectibleAchievements: _c, ...st } = g.playerStats?.[0] ?? {};
+          return { game_id: g.id, finished_at: g.finishedAt, map_name: g.mapName, score: g.score, ...st };
+        }),
+        players: (x.players ?? []).map((p: Json) => ({
+          name: p.name, steam64Id: p.steam64Id, matchResults: p.matchResults, totalLeetifyRating: p.totalLeetifyRating,
+          ctLeetifyRating: p.ctLeetifyRating, tLeetifyRating: p.tLeetifyRating, rank: p.rank, rankChange: p.rankChange, awards: p.awards,
+        })),
+        highlights: (x.highlights ?? []).map(noAvatar),
+      }));
+    },
+  );
+
+  tool(
+    "get_squad_awards",
+    "login",
+    {
+      title: "Get squad awards",
+      summary: "The squad awards of the annual recap: friends vote who of the squad had the best aim, most team kills, most team flashes, best clutch and match win rate, best utility. Shows the votes and what the player received.",
+      details: "Category names are Leetify's (max_aim_rating, max_team_flashes …).",
+      inputSchema: { year: z.number().int().min(2023).optional().describe("Year (default: the newest recap).") },
+    },
+    async ({ year }) => {
+      const id = await steam64(undefined);
+      const y = year ?? (await reportsOf(id)).find((r) => r.quarter === "annual")?.year;
+      if (!y) throw new LeetifyError("Leetify has no annual recap for this player yet.");
+      const a = await internal!.squadAwards(id, y);
+      return { year: y, voteCounts: a.voteCounts, votes: a.votes, ownVotes: a.ownVotes, received: a.ownReceivedVotes };
+    },
+  );
+
+  tool(
     "search_players",
     "login",
     {
@@ -761,6 +908,39 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
 }
 
 // ── Shaping helpers ──────────────────────────────────────────────────────────
+
+/** Drops avatar and image URLs, which only cost tokens. */
+function noAvatar(o: Json) {
+  if (!o || typeof o !== "object") return o;
+  const { steamAvatarUrl: _a, avatarUrl: _b, ...rest } = o;
+  return rest;
+}
+
+/** A per-match rank list in a recap, summarized: first, last, lowest and highest non-zero value. */
+function rankSeries(values: number[] | undefined) {
+  const xs = (values ?? []).filter((v) => v > 0);
+  if (!xs.length) return { ranked_matches: 0 };
+  return { ranked_matches: xs.length, first: xs[0], last: xs[xs.length - 1], lowest: Math.min(...xs), highest: Math.max(...xs) };
+}
+
+/** Quarterly rank progression ({source: {rankType: {map: {...Games}}}}), with the per-match lists summarized. */
+function summarizeRankProgression(rp: Json) {
+  const out: Json[] = [];
+  for (const [dataSource, types] of Object.entries(rp ?? {}))
+    for (const [rankType, maps] of Object.entries(types as Json))
+      for (const [map, v] of Object.entries(maps as Json)) {
+        const leaf = v as Json;
+        const series = (games: Json[] = []) => rankSeries([...games].sort((a, b) => String(a.finishedAt).localeCompare(String(b.finishedAt))).map((g) => g.skillLevel));
+        out.push({
+          dataSource,
+          rankType: rankType === "null" ? null : Number(rankType),
+          map: map === "null" ? null : map,
+          current_quarter: { ...series(leaf.currentQuarterGames), max: leaf.currentQuarterMaxSkillLevel, maxPercentile: leaf.currentQuarterMaxSkillLevelPercentile },
+          previous_quarter: { max: leaf.previousQuarterMaxSkillLevel, maxPercentile: leaf.previousQuarterMaxSkillLevelPercentile },
+        });
+      }
+  return out;
+}
 
 /** Only the ranks a player actually has (Leetify lists every map, mostly with 0). */
 function ranked(ranks: Json[] | undefined) {

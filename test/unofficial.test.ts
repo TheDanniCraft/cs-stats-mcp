@@ -54,10 +54,11 @@ async function callError(client: Client, name: string, args: Record<string, unkn
   return r.content[0].text;
 }
 
-const NO_LOGIN = ["get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard"];
+const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
   "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_flash_stats", "get_personal_bests",
+  "get_sessions", "get_squad_awards",
 ];
 
 describe("turned off", () => {
@@ -181,6 +182,28 @@ describe("unofficial, no login", () => {
     assert.equal((await call(c, "get_premier_leaderboard", { source: "leetify" })).rows[0].name, "Top Leetify");
   });
 
+  test("progress reports: list newest first, quarterly report summarized", async () => {
+    const c = await connect("on");
+    const list = await call(c, "get_progress_reports");
+    assert.deepEqual(list.reports, [{ year: 2026, quarter: "q1" }, { year: 2025, quarter: "annual" }, { year: 2025, quarter: "q4" }]);
+    const r = await call(c, "get_progress_report", { year: 2026, quarter: "q1" });
+    assert.deepEqual(r.activity.current_quarter, { matches: 3, win: 2, loss: 1, tie: 0 });
+    assert.deepEqual(r.rank_progression[0].current_quarter, { ranked_matches: 2, first: 11000, last: 12000, lowest: 11000, highest: 12000, max: 12000 });
+    assert.equal(r.meta.steamAvatarUrl, undefined);
+    assert.equal(r.friends[0].steamAvatarUrl, undefined);
+    assert.match(await callError(c, "get_progress_report", { year: 2024, quarter: "q1" }), /hasn't made it public/);
+  });
+
+  test("annual recap: newest by default, ranks summarized, IDs dropped, own chat shown", async () => {
+    const r = await call(await connect("on"), "get_annual_recap");
+    assert.equal(r.year, 2025);
+    assert.deepEqual(r.bestsBestRanks[0], { dataSource: "matchmaking", maxRank: 16000, ranked_matches: 3, first: 9000, last: 12000, lowest: 9000, highest: 16000 });
+    assert.equal(r.activityEncounteredPlayers.steam64IdSubset, undefined);
+    assert.equal(r.activityChat.words[0].word, "nice"); // the configured player's own recap
+    const other = await call(await connect("on", { defaultPlayer: OTHER }), "get_annual_recap", { player: ME });
+    assert.equal(other.activityChat.words, undefined); // someone else's private chat stays private
+  });
+
   test("a Leetify error comes back as a tool error", async () => {
     assert.match(await callError(await connect("on"), "get_match_details", { game_id: "nope" }), /Not found on Leetify/);
   });
@@ -245,6 +268,19 @@ describe("unofficial, with login", () => {
     assert.deepEqual(f.thrown, { flashbangs: 3, blinded_enemies: 3, blinded_teammates: 1, flashes_that_hit_an_enemy: 2, flashes_that_hit_nobody: 0, avg_blind_duration_when_hit: 2.5, flash_assists: 1, after_plant: 1 });
     assert.deepEqual(f.got_blinded, { total: 2, by_enemies: 1, by_teammates: 1 });
     assert.equal(f.matches, 2);
+  });
+
+  test("get_sessions and get_squad_awards", async () => {
+    const c = await connect("login");
+    const ss = await call(c, "get_sessions", { sessions: 1 });
+    assert.equal(ss.length, 1);
+    assert.equal(ss[0].matches[0].hltvRating, 1.2);
+    assert.equal(ss[0].matches[0].collectibleAchievements, undefined);
+    assert.deepEqual(ss[0].players[0].totalLeetifyRating, { value: 0.04, avg: 0.01 });
+    assert.equal(ss[0].players[0].steamAvatarUrl, undefined);
+    const aw = await call(c, "get_squad_awards");
+    assert.equal(aw.year, 2025);
+    assert.equal(aw.voteCounts.max_aim_rating[ME], 2);
   });
 
   test("get_personal_bests and label filters", async () => {

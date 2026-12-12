@@ -84,7 +84,27 @@ export class InternalClient {
     return this.get("/valve/calculated-premier-leaderboard", new URLSearchParams({ season: String(season), page: String(page), region, isCeleb: "false" }));
   }
 
+  /** Which progress reports (quarterly) and recaps (annual) exist for a player. */
+  availableReports(steam64: string): Promise<{ year: number; quarter: string }[]> {
+    return this.get(`/available-progress-reports/${steam64}`);
+  }
+
+  /** A quarterly progress report ("q1".."q4") or the annual recap ("annual"). */
+  progressReport(steam64: string, year: number, quarter: string): Promise<Json> {
+    return this.get(`/progress-report/${year}/${encodeURIComponent(quarter)}/${steam64}`);
+  }
+
   // ── Login (the session token's own account) ────────────────────────────────
+
+  /** The account's play sessions (matches played in one sitting, with the people it played with). */
+  sessions(): Promise<{ sessions: Json[] }> {
+    return this.get("/sessions/individual", undefined, true);
+  }
+
+  /** Votes of the annual recap's squad awards. */
+  squadAwards(steam64: string, year: number): Promise<Json> {
+    return this.get(`/progress-report/${year}/annual/${steam64}/squad-awards`, undefined, true);
+  }
 
   myself(): Promise<Json> {
     return this.get("/myself", undefined, true);
