@@ -22,7 +22,7 @@ An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leeti
 claude mcp add cs-stats \
   -e LEETIFY_API_KEY=your-key \
   -e LEETIFY_STEAM64_ID=7656119XXXXXXXXXX \
-  -- npx -y github:TheDanniCraft/cs-stats-mcp
+  -- npx -y cs-stats-mcp
 ```
 
 ### Claude Desktop / Cursor / any MCP client
@@ -32,7 +32,7 @@ claude mcp add cs-stats \
   "mcpServers": {
     "cs-stats": {
       "command": "npx",
-      "args": ["-y", "github:TheDanniCraft/cs-stats-mcp"],
+      "args": ["-y", "cs-stats-mcp"],
       "env": {
         "LEETIFY_API_KEY": "your-key",
         "LEETIFY_STEAM64_ID": "7656119XXXXXXXXXX"
@@ -42,7 +42,7 @@ claude mcp add cs-stats \
 }
 ```
 
-Once the package is published to npm, `github:TheDanniCraft/cs-stats-mcp` can be replaced with `cs-stats-mcp`.
+The latest code from GitHub (unreleased) works too: `npx -y github:TheDanniCraft/cs-stats-mcp`.
 
 ## Self-hosting (HTTP)
 
@@ -56,7 +56,7 @@ docker compose up -d --build
 Without Docker:
 
 ```bash
-MCP_TRANSPORT=http PORT=3000 MCP_AUTH_TOKEN=... LEETIFY_API_KEY=... npx -y github:TheDanniCraft/cs-stats-mcp
+MCP_TRANSPORT=http PORT=3000 MCP_AUTH_TOKEN=... LEETIFY_API_KEY=... npx -y cs-stats-mcp
 ```
 
 Put a reverse proxy with HTTPS in front of it (Coolify, Caddy, Traefik…). Clients connect to `https://your-host/mcp`. Credentials can go in headers or, for clients that can't set headers (e.g. custom connectors in ChatGPT or Claude.ai), in the URL:
@@ -156,6 +156,13 @@ npm run build        # compile to dist/
 ```
 
 Behind a corporate HTTP proxy, run Node 22.21+ with `NODE_USE_ENV_PROXY=1` so `fetch` honours `HTTPS_PROXY`.
+
+### Releasing
+
+Releases are published to npm by GitHub Actions with [trusted publishing](https://docs.npmjs.com/trusted-publishers) (no npm token; provenance is attached automatically):
+
+1. Bump the version: `npm version patch` (or `minor` / `major`), then `git push --follow-tags`.
+2. Create a GitHub release for that tag (`vX.Y.Z`). The *Publish to npm* workflow checks that the tag matches `package.json` and publishes.
 
 ## License
 

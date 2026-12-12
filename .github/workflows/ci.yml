@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 22, 24]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      # The server must start and refuse to run without a key, rather than crash.
+      - name: Smoke test
+        run: |
+          out=$(node dist/index.js 2>&1 </dev/null || true)
+          echo "$out"
+          echo "$out" | grep -q "LEETIFY_API_KEY is required"
+      - run: npm pack --dry-run
