@@ -18,6 +18,7 @@ export async function resolveVanity(name: string, timeoutMs: number): Promise<st
       headers: { "User-Agent": "cs-stats-mcp" },
       signal: AbortSignal.timeout(timeoutMs),
     });
+    if (res.status === 429) throw new Error("Steam is rate-limiting lookups right now, try again in a minute");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     xml = await res.text();
   } catch (e) {

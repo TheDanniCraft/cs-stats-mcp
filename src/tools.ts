@@ -15,7 +15,8 @@ import { aggregate, byMap, COMPUTED_NOTE, forPlayer, matchLine, scoreboard, type
 
 export interface ToolContext {
   client: LeetifyClient;
-  mode: "single" | "multi";
+  mode: "solo" | "hosted";
+  /** Solo mode: the configured player ("me"). Without one, set_my_player sets it per session. */
   defaultPlayer?: string;
   allowOtherPlayers: boolean;
 }
@@ -81,11 +82,14 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
 
   const PLAYER_ID =
     "Steam64 ID (17 digits, starts with 7656119), Leetify user ID, Steam or Leetify profile URL, or Steam custom URL name (the <name> in steamcommunity.com/id/<name>, not the display name).";
-  // Without a main player (multi mode, or none configured) the player is required, so the model
-  // can't silently assume an identity it doesn't know.
-  const player = ctx.defaultPlayer
-    ? z.string().optional().describe(`${PLAYER_ID} Omit to use the configured main player.`)
-    : z.string().describe(PLAYER_ID);
+  const player = z
+    .string()
+    .optional()
+    .describe(
+      ctx.defaultPlayer
+        ? `${PLAYER_ID} Omit to use the configured player ("me").`
+        : `${PLAYER_ID} Omit to use the player set with set_my_player ("me").`,
+    );
 
   // ── Player resolution ──────────────────────────────────────────────────────
 
@@ -95,26 +99,29 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     return "vanity" in parsed ? { steam64: await resolveVanity(parsed.vanity, 10_000) } : parsed;
   }
 
-  let mainPlayerPromise: Promise<PlayerId> | undefined;
-  const getMainPlayer = () => (ctx.defaultPlayer ? (mainPlayerPromise ??= toPlayerId(ctx.defaultPlayer)) : undefined);
+  // "me": fixed by the config in solo mode, otherwise set per session (this server instance
+  // lives as long as the MCP session) with set_my_player. Kept in memory only.
+  let configuredPlayer: Promise<PlayerId> | undefined;
+  let sessionPlayer: PlayerId | undefined;
+  const getMainPlayer = async (): Promise<PlayerId | undefined> =>
+    ctx.defaultPlayer ? (configuredPlayer ??= toPlayerId(ctx.defaultPlayer)) : sessionPlayer;
 
   async function resolve(input?: string): Promise<PlayerId> {
     const mainPlayer = await getMainPlayer();
     if (!input?.trim()) {
       if (!mainPlayer) {
         throw new LeetifyError(
-          ctx.mode === "multi"
-            ? "No player given. This is a shared instance without a main player: pass the Steam64 ID or profile link of the player you mean."
-            : "No player given and no main player configured. Pass a Steam64 ID, or set LEETIFY_STEAM64_ID.",
+          "No player given and it is not known who \"me\" is yet. Ask the user for their Steam custom URL name (from steamcommunity.com/id/<name>) or Steam64 ID and call set_my_player, or pass the player directly." +
+            (ctx.mode === "solo" ? " (Or set LEETIFY_STEAM64_ID in the server config.)" : ""),
         );
       }
       return mainPlayer;
     }
     const p = await toPlayerId(input);
     if (!ctx.allowOtherPlayers) {
-      if (!mainPlayer) throw new LeetifyError("Solo mode is on (LEETIFY_ALLOW_OTHER_PLAYERS=false) but LEETIFY_STEAM64_ID is not set.");
+      if (!mainPlayer) throw new LeetifyError("LEETIFY_ALLOW_OTHER_PLAYERS=false needs LEETIFY_STEAM64_ID to be set.");
       const same = samePlayer(p, mainPlayer) || (await steam64Of(p)) === (await steam64Of(mainPlayer));
-      if (!same) throw new LeetifyError("This server is in solo mode: only the configured main player can be looked up.");
+      if (!same) throw new LeetifyError("This server only looks up its configured player (LEETIFY_ALLOW_OTHER_PLAYERS=false).");
     }
     return p;
   }
@@ -237,9 +244,37 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     },
     handle(async () => {
       const valid = await client.validateKey();
-      return { valid, mode: ctx.mode, main_player: ctx.defaultPlayer ?? null, other_players_allowed: ctx.allowOtherPlayers };
+      const me = await getMainPlayer().catch(() => undefined);
+      return {
+        valid,
+        mode: ctx.mode,
+        my_player: me ? ("steam64" in me ? me.steam64 : me.leetifyId) : null,
+        my_player_source: ctx.defaultPlayer ? "config" : me ? "set_my_player" : null,
+        other_players_allowed: ctx.allowOtherPlayers,
+      };
     }),
   );
+
+  // ── "me" for this session ──────────────────────────────────────────────────
+
+  if (!ctx.defaultPlayer) {
+    server.registerTool(
+      "set_my_player",
+      {
+        title: "Set who I am",
+        description:
+          'Remembers who "me" is for the rest of this session, so later tools can be called without a player ("my ADR", "my last match"). Call it when the user says who they are. Needs their Steam custom URL name (the <name> in steamcommunity.com/id/<name>), a Steam or Leetify profile link, or their Steam64 ID. Kept in memory for this session only; call again to change it.',
+        inputSchema: { player: z.string().describe(PLAYER_ID) },
+        annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
+      },
+      handle(async ({ player }) => {
+        const p = await toPlayerId(player);
+        const profile = await client.getProfile(p); // fails clearly if Leetify doesn't know the player
+        sessionPlayer = { steam64: profile.steam64_id };
+        return { my_player: { name: profile.name, steam64_id: profile.steam64_id }, note: 'Tools now default to this player for "me" in this session.' };
+      }),
+    );
+  }
 
   // ── Profile slices ─────────────────────────────────────────────────────────
 
@@ -451,15 +486,16 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Compare players",
       description:
-        `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, round-weighted Leetify Rating).${ctx.defaultPlayer ? " If only one player is given, they are compared with the main player." : ""}` + " " + PER_MATCH_UNITS,
+        `Side-by-side comparison of 2-5 players: Leetify ranks and ratings as returned, plus recent form computed by this server (win_share, dpr, kd_ratio, hs_kill_share, round-weighted Leetify Rating). If only one player is given, they are compared with "me" (the configured player or the one set with set_my_player).` + " " + PER_MATCH_UNITS,
       inputSchema: {
-        players: z.array(z.string()).min(ctx.defaultPlayer ? 1 : 2).max(5).describe("Steam64 IDs, Leetify user IDs, profile URLs or Steam custom URL names."),
+        players: z.array(z.string()).min(1).max(5).describe("Steam64 IDs, Leetify user IDs, profile URLs or Steam custom URL names."),
         matches: matchCount(20),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     handle(async ({ players, matches }) => {
-      const list = players.length === 1 && ctx.defaultPlayer ? [ctx.defaultPlayer, ...players] : players;
+      // "" resolves to "me", so a single player is compared with the current user.
+      const list = players.length === 1 ? ["", ...players] : players;
       if (list.length < 2) throw new LeetifyError("Give at least two players to compare.");
       return Promise.all(
         list.map(async (input) => {
