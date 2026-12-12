@@ -10,7 +10,7 @@ An [MCP](https://modelcontextprotocol.io) server for the [Leetify](https://leeti
 
 ## Requirements
 
-- Node.js 18+ (or Docker)
+- Node.js 20+ (or Docker)
 - A Leetify API key. Register an application at <https://leetify.com/app/developer>.
 - Your Steam64 ID (17 digits, starts with `7656119`) or your Steam custom URL name (the `name` in `steamcommunity.com/id/name`).
 
