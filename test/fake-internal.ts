@@ -94,7 +94,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const p = url.pathname.replace(/^\/api/, "");
     const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
-    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/|pmj\/|games\/[^/]+\/timelines\/)/.test(p);
+    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|sessions\/|pmj\/|games\/[^/]+\/timelines\/)/.test(p);
     if (needsLogin && !loggedIn) return send(401, "Unauthorized");
 
     if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
@@ -110,10 +110,53 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       const { gameIds } = JSON.parse(body);
       return send(200, gameIds.map((id: string, i: number) => ({ id, finishedAt: `2026-01-0${i + 1}T20:00:00.000Z`, dataSource: "matchmaking", mapName: "de_mirage", score: [13, 5], playerStats: [{ hltvRating: 1 + i / 10, leetifyRating: 0.01, aim: 50, matchResult: "win", dataSourceRanks: { rankValue: 13000, rankType: 11, rankValueChange: id === "g3" ? 120 : -80 } }] })));
     }
+    if (p === `/games/${GAME}/opening-duels/players`) return send(200, [{ gameId: GAME, steam64Id: ME, name: "Test Player", attempts: 0.2, success: 0.5, tradedRate: 0.3, openingKillConversion: 1, openingDeathConversion: 0.5, bestWeapon: null, killedBy: { itemName: "M4A1-S" }, killedPlayer: "N/A" }, { gameId: GAME, steam64Id: OTHER, name: "Other Player", attempts: 0.1, success: 1, killedBy: null, killedPlayer: "Test Player" }]);
+    if (p === `/profile/${ME}/meta`) return send(200, { name: "Test Player", steam64Id: ME, leetifyUserId: "lu-1", isProPlan: true, isLeetifyStaff: false, badges: [] });
+    if (p === `/profile/${ME}/sidebar-games`) {
+      return send(200, {
+        platforms: { faceit: { nickname: "tester", latestElo: 945, totalGames: 500, badges: [], bannedAt: null, latestGameFinishedAt: "2026-01-01" }, matchmaking: { totalGames: 3000, accountLevel: 50, bannedAt: null, isPrivate: false, latestGameFinishedAt: "2026-01-02" } },
+        ranks: [{ dataSource: "matchmaking", mapName: null, latest: 13214, max: 18817 }, { dataSource: "matchmaking_competitive", mapName: "de_nuke", latest: 0, max: 0 }, { dataSource: "matchmaking_competitive", mapName: "de_mirage", latest: 12, max: 14 }],
+        recentPartySizes: { one: 3, two: 10, five: 7 },
+      });
+    }
+    if (p === `/profile/${ME}/operations`) return send(200, { unearthed: { coin: "bronze", xp: 1500, posFriends: 7, posWorld: 217 } });
+    if (p === "/profile/id/lu-1/crosshair" && url.searchParams.get("current") === "true") {
+      return send(200, { steam64Id: ME, username: "Test Player", current: { shareCode: "CSGO-aaaaa-bbbbb-ccccc-ddddd-eeeee", style: "Static Cross", gap: 1, red: 0, green: 255, blue: 195, lastUsedAt: "2026-01-01T20:00:00.000Z" }, previous: [{ shareCode: "CSGO-zzzzz", style: "Classic", lastUsedAt: "2025-06-01T20:00:00.000Z", gap: -2 }] });
+    }
+    if (p === `/profile/${ME}/recent-games/5v5`) {
+      return send(200, {
+        matchesPlayed: 30, winRate: 0.4666, kdRatio: 0.84, leetifyRating: -0.015, ctLeetifyRating: -0.01, tLeetifyRating: -0.02,
+        leetifyRatingCategories: { Traded: 2.44, "Mid-round K/D": -13.42 }, aimRating: 43.2505, utilityRating: 51.2, utilityQualityRating: 41, utilityQuantityRating: 63.9,
+        kast: 0.68822, headshotKillPercentage: 36.95, accuracy: 16.63, accuracyEnemySpotted: 31.03, accuracyHead: 12.62, sprayAccuracy: 33.05, counterStrafingShotsGoodRatio: 67.27, preaim: 9.586, reactionTime: 603.94,
+        flashbangThrown: 222, flashbangHitFoePerFlashbang: 0.6075, heThrown: 239, utilityOnDeathAvg: 350.79,
+        topStats: [{ skillId: "molotovFoesDamage", value: 31.3, average: 15.35, score: 95, percentile: 0.94 }],
+        aimRatingBrackets: [0, 0, 3, 9, 7, 5, 5, 1, 0, 0], utilityRatingBrackets: [3, 0, 2, 2, 6, 6, 5, 6, 0, 0], benchmark: { dataSource: "matchmaking", rankType: 11, skillLevel: 9999 },
+      });
+    }
+    if (p === `/profile/${ME}/map-stats/recent`) return send(200, { countedGames: 100, maps: [{ mapName: "de_nuke", matchesPlayed: 15, winRate: 0.5333, leetifyRating: -0.0056, ctLeetifyRating: 0.014, tLeetifyRating: -0.026 }] });
+    if (p === `/profile/${ME}/rank-summary`) {
+      return send(200, { seasons: [{ number: 5, isCs2: true, matchesPlayed: 150, winRate: 0.43, kdRatio: 0.92, ranks: [{ dataSource: "matchmaking", mapName: null, min: 4316, max: 14999 }, { dataSource: "matchmaking_competitive", mapName: "de_cbble", min: 0, max: 0 }] }] });
+    }
+    if (p === `/profile/${ME}/rank-history/last3Months/daily` && url.searchParams.get("tz")) {
+      return send(200, { chartLabels: ["2026-W01", "2026-W02"], interval: "weekly", matchesPlayed: [{ dataSource: "matchmaking", values: [3] }], maxRank: [{ dataSource: "matchmaking", values: [11380, 0] }] });
+    }
+    if (p === `/profile/${ME}/personal-bests/cs2`) {
+      return send(200, { personalBests: [{ skillId: "adr", value: "150.2", mapName: "de_nuke", matchResult: "win", scores: [13, 7], gameId: GAME, gameFinishedAt: "2026-01-01T20:00:00.000Z" }] });
+    }
     if (p === "/valve/calculated-premier-leaderboard") return send(200, { page: 1, totalCount: 1, rows: [{ rank: 1, name: "Top", rating: 30000 }] });
     if (p === "/premier/calculated-top-leetify-leaderboard") return send(200, { rows: [{ rank: 1, name: "Top Leetify", rating: 29000 }] });
 
     // Login
+    if (p === `/profile/${OTHER}/quick-comparison`) return send(200, { matchesPlayedAgainst: 4, matchesPlayedTogether: 10, matchesWonAgainst: 1, matchesWonTogether: 6, gameIds: [GAME] });
+    if (p === `/games/${GAME}/your-match`) {
+      const g = (id: string, rating: number, aim: number) => ({ gameId: id, mapName: "de_mirage", matchResult: "win", score: [13, 6], leetifyRatingRounds: 19, stats: { leetify_rating: rating, aim_rating: aim, kills: 20 } });
+      return send(200, {
+        steam64Id: ME, recentMatchCount: 30, achievements: [],
+        identityStats: [{ skillId: "tradedDeathsSuccess", value: 4, average: 2.17, isMatchBest: true, isTeamBest: true }],
+        collectibleAchievements: [{ type: "utility_rating", value: 74, variant: 0, secondaryValue: null, roundNumbers: null, isPersonalBestInSeason: false, receivedByRarity: { 0: 1, 4: 74 }, steam64Id: ME }],
+        youVsYou: { aimRatingAverage: 40, utilityRatingAverage: 35, games: [g(GAME, 0.03, 60), g("g0", 0.01, 40)] },
+      });
+    }
     if (p === "/myself") return send(200, { steam64Id: ME, steamNickname: "Test Player", email: "secret@example.invalid" });
     if (p === "/general-data") {
       const period = { gamesPlayed: 30, gamesWon: 18, gamesLost: 12, gamesTied: 0, winRate: 60, gamesTotals: { adr: 84.1 }, games: [{ gameId: GAME }] };
@@ -216,7 +259,6 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       return send(200, { flashes: [{ gameId: GAME, hitFoe: 2, hitFriend: 0, blindDuration: 3, assists: 1, isBombPlanted: true }, { gameId: GAME, hitFoe: 0, hitFriend: 1, blindDuration: 1, assists: 0, isBombPlanted: false }, { gameId: "g2", hitFoe: 1, hitFriend: 0, blindDuration: 2, assists: 0, isBombPlanted: false }] });
     }
     if (p === "/grenades/flashes/blinded") return send(200, { blinded: [{ teamNumber: 2, grenadeFlash: { teamNumber: 3 } }, { teamNumber: 2, grenadeFlash: { teamNumber: 2 } }] });
-    if (p === `/collectible-achievements/best-by-type/${ME}`) return send(200, { personalBests: [{ type: "adr", value: 150.2, mapName: "de_nuke", gameId: GAME, gameFinishedAt: "2026-01-01T20:00:00.000Z" }], achievements: [] });
     if (p === "/v2/games/history") return send(200, { games: [{ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", score: [6, 13], playerStats: [{ steam64Id: ME, hltvRating: 1.2, collectibleAchievements: { 1: 1 }, ctRoundsWon: 5, tRoundsWon: 8, ctRoundsLost: 2, tRoundsLost: 4 }] }] });
     if (p === "/focus-areas") return send(200, { goalRank: { skillLevel: 15000 }, activeFocusAreas: [{ focusAreaId: "a", userImportance: 10 }, { focusAreaId: "b", userImportance: 50 }] });
     if (p === "/search/users" && req.method === "POST") return send(200, [{ nickname: "found", steam64Id: OTHER, userId: "u1", verifiedPro: false }]);

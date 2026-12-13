@@ -54,11 +54,11 @@ async function callError(client: Client, name: string, args: Record<string, unkn
   return r.content[0].text;
 }
 
-const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard"];
+const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
-  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal", "get_personal_bests",
-  "get_sessions",
+  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
+  "get_head_to_head", "get_match_vs_average", "get_sessions",
 ];
 
 describe("turned off", () => {
@@ -157,8 +157,59 @@ describe("unofficial, no login", () => {
 
   test("get_match_opening_duels: sorted by round, filtered by player", async () => {
     const c = await connect("on");
-    assert.deepEqual((await call(c, "get_match_opening_duels", { game_id: "g1" })).map((d: { round: number }) => d.round), [1, 2]);
-    assert.equal((await call(c, "get_match_opening_duels", { game_id: "g1", player: "76561190000000003" })).length, 1);
+    const all = await call(c, "get_match_opening_duels", { game_id: "g1" });
+    assert.deepEqual(all.duels.map((d: { round: number }) => d.round), [1, 2]);
+    assert.equal(all.players.length, 2);
+    assert.equal(all.players[0].killedMostBy, "M4A1-S");
+    assert.equal(all.players[0].mostKilled, null);
+    const one = await call(c, "get_match_opening_duels", { game_id: "g1", player: "76561190000000003" });
+    assert.equal(one.duels.length, 1);
+    assert.equal(one.players.length, 0);
+  });
+
+  test("get_player_overview: platforms, ranks without empty ones, party sizes, operation", async () => {
+    const o = await call(await connect("on"), "get_player_overview");
+    assert.equal(o.name, "Test Player");
+    assert.equal(o.leetify_pro, true);
+    assert.deepEqual(o.faceit.elo, 945);
+    assert.equal(o.matchmaking.steam_account_level, 50);
+    assert.deepEqual(o.ranks.map((r: { map_name: string | null }) => r.map_name), [null, "de_mirage"]);
+    assert.deepEqual(o.party_sizes, { one: 3, two: 10, five: 7 });
+    assert.deepEqual(o.operation, { name: "unearthed", coin: "bronze", xp: 1500, position_friends: 7, position_world: 217 });
+  });
+
+  test("get_crosshair: by Leetify user ID, with share codes", async () => {
+    const x = await call(await connect("on"), "get_crosshair");
+    assert.equal(x.current.share_code, "CSGO-aaaaa-bbbbb-ccccc-ddddd-eeeee");
+    assert.equal(x.current.green, 255);
+    assert.equal(x.current.shareCode, undefined);
+    assert.deepEqual(x.previous, [{ share_code: "CSGO-zzzzz", style: "Classic", last_used_at: "2025-06-01T20:00:00.000Z" }]);
+  });
+
+  test("get_recent_form: named units, data sources, maps", async () => {
+    const c = await connect("on");
+    const f = await call(c, "get_recent_form");
+    assert.equal(f.matches, 30);
+    assert.equal(f.win_rate_pct, 46.7);
+    assert.equal(f.kast_pct, 68.8);
+    assert.equal(f.aim_rating, 43.3);
+    assert.equal(f.reaction_time_ms, 604);
+    assert.equal(f.crosshair_placement_deg, 9.6);
+    assert.equal(f.best_stats[0].percentile, 0.94);
+    assert.equal(f.maps.maps[0].win_rate_pct, 53.3);
+  });
+
+  test("get_seasons: seasons without empty ranks, recent ranks", async () => {
+    const s = await call(await connect("on"), "get_seasons");
+    assert.equal(s.seasons[0].season, 5);
+    assert.deepEqual(s.seasons[0].ranks, [{ data_source: "matchmaking", map_name: null, min: 4316, max: 14999 }]);
+    assert.equal(s.interval, "weekly");
+    assert.deepEqual(s.recent, [{ period: "2026-W01", max_rank_matchmaking: 11380, matches_matchmaking: 3 }, { period: "2026-W02" }]);
+  });
+
+  test("get_personal_bests: any player, no login", async () => {
+    const b = await call(await connect("on"), "get_personal_bests");
+    assert.deepEqual(b.personal_bests[0], { stat: "adr", value: "150.2", map_name: "de_nuke", result: "win", score: [13, 7], game_id: "g1", finished_at: "2026-01-01T20:00:00.000Z" });
   });
 
   test("get_rating_trend", async () => {
@@ -331,9 +382,24 @@ describe("unofficial, with login", () => {
     assert.equal(ss[0].players[0].steamAvatarUrl, undefined);
   });
 
-  test("get_personal_bests and label filters", async () => {
+  test("get_head_to_head and get_match_vs_average", async () => {
     const c = await connect("login");
-    assert.equal((await call(c, "get_personal_bests")).personal_bests[0].value, 150.2);
+    const h2h = await call(c, "get_head_to_head", { player: OTHER });
+    assert.deepEqual(h2h.together, { matches: 10, won: 6, win_rate: 0.6 });
+    assert.deepEqual(h2h.against, { matches: 4, won: 1, win_rate: 0.25 });
+    assert.equal(h2h.gameIds, undefined);
+    assert.match(await callError(c, "get_head_to_head", { player: ME }), /configured player/);
+    const m = await call(c, "get_match_vs_average", { game_id: "g1" });
+    assert.equal(m.standouts[0].stat, "tradedDeathsSuccess");
+    assert.equal(m.achievements[0].type, "utility_rating");
+    assert.equal(m.this_match.aim_rating, 60);
+    assert.equal(m.average_last_30.matches, 2);
+    assert.equal(m.average_last_30.aim_rating, 50);
+    assert.equal(m.average_last_30.leetify_rating, 0.02);
+  });
+
+  test("label filters", async () => {
+    const c = await connect("login");
     await call(c, "get_filtered_stats", { labels: ["stack"] });
     assert.ok(internal.requests.some((r) => r.path.startsWith("/api/general-data?") && r.path.includes("labels=label-1")));
     assert.match(await callError(c, "get_filtered_stats", { labels: ["nope"] }), /Labels of this account: Stack/);

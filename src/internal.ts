@@ -105,6 +105,56 @@ export class InternalClient {
     return this.get(`/progress-report/${year}/${encodeURIComponent(quarter)}/${steam64}`);
   }
 
+  /** Profile header: name, Leetify user ID, Pro plan, badges. */
+  profileMeta(steam64: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/meta`);
+  }
+
+  /** Per platform totals (FACEIT Elo and nickname, Steam account level…), latest and best rank per mode and map, recent party sizes. */
+  platforms(steam64: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/sidebar-games`);
+  }
+
+  /** Progress in the current CS2 operation. */
+  operations(steam64: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/operations`);
+  }
+
+  /** Current and earlier crosshair settings (by Leetify user ID, not Steam64 ID). */
+  crosshair(leetifyUserId: string): Promise<Json> {
+    return this.get(`/profile/id/${encodeURIComponent(leetifyUserId)}/crosshair`, new URLSearchParams({ current: "true" }));
+  }
+
+  /** Averages over the last 30 matches ("5v5": all 5v5 platforms): ratings, rating categories, aim and utility stats, best stats with percentiles. */
+  recentForm(steam64: string, source: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/recent-games/${encodeURIComponent(source)}`);
+  }
+
+  /** Win rate and Leetify Rating per map (CT and T) over the last 100 matches. */
+  recentMapStats(steam64: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/map-stats/recent`);
+  }
+
+  /** Per Premier season: matches, win rate, K/D, lowest and highest rank per mode and map. */
+  rankSummary(steam64: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/rank-summary`);
+  }
+
+  /** Highest rank and matches per week of the last three months. */
+  rankHistory(steam64: string, tz: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/rank-history/last3Months/daily`, new URLSearchParams({ tz }));
+  }
+
+  /** The player's record per stat (most kills, best ADR, best aim rating…), each with its match. */
+  personalBests(steam64: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/personal-bests/cs2`);
+  }
+
+  /** Opening duel summary per player of one match. */
+  openingDuelPlayers(gameId: string): Promise<Json[]> {
+    return this.get(`/games/${encodeURIComponent(gameId)}/opening-duels/players`);
+  }
+
   // ── Login (the session token's own account) ────────────────────────────────
 
   /** The account's play sessions (matches played in one sitting, with the people it played with). */
@@ -224,9 +274,14 @@ export class InternalClient {
     return this.get("/grenades/flashes/pro", new URLSearchParams({ mapName: map }), true);
   }
 
-  /** Personal bests and best achievement per type. */
-  achievements(steam64: string): Promise<Json> {
-    return this.get(`/collectible-achievements/best-by-type/${steam64}`, undefined, true);
+  /** Matches the account played with and against another player, and how many it won. */
+  headToHead(steam64: string): Promise<Json> {
+    return this.get(`/profile/${steam64}/quick-comparison`, undefined, true);
+  }
+
+  /** The account's own view of one of its matches: standout stats vs. its average, achievements, and its last 30 matches for comparison. */
+  yourMatch(gameId: string): Promise<Json> {
+    return this.get(`/games/${encodeURIComponent(gameId)}/your-match`, undefined, true);
   }
 
   searchUsers(query: string): Promise<Json[]> {

@@ -167,15 +167,25 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get opening duels of a match",
       summary: "Every opening duel (first kill of a round) of one match: who killed whom, with which weapon, when, whether it was traded and whether the attacker's team won the round.",
-      details: "roundTime is seconds into the round. Pass player to see only duels they were in.",
+      details: '"duels": roundTime is seconds into the round. "players" sums them up per player: attempts (share of rounds in which the player took the opening duel), success (share of those won), tradedRate (share of lost opening duels that a teammate traded), openingKillConversion/openingDeathConversion (share of rounds won after the player\'s opening kill / lost after their opening death), all 0-1 fractions. Pass player to see only duels and the line of that player.',
       inputSchema: { game_id: gameId, player: h.player.describe("Only duels this player was in. Omit for all.") },
     },
     async ({ game_id, player }) => {
-      const list = await internal!.openingDuels(game_id.trim());
+      const id = game_id.trim();
+      const [list, perPlayer] = await Promise.all([internal!.openingDuels(id), internal!.openingDuelPlayers(id).catch(() => [])]);
       const only = player ? await steam64(player) : undefined;
-      return list
-        .filter((d: Json) => !only || d.attackerSteam64Id === only || d.victimSteam64Id === only)
-        .sort((a: Json, b: Json) => a.round - b.round);
+      return {
+        duels: list
+          .filter((d: Json) => !only || d.attackerSteam64Id === only || d.victimSteam64Id === only)
+          .sort((a: Json, b: Json) => a.round - b.round),
+        players: perPlayer
+          .filter((p: Json) => !only || p.steam64Id === only)
+          .map((p: Json) => ({
+            name: p.name, steam64Id: p.steam64Id, attempts: p.attempts, success: p.success, tradedRate: p.tradedRate,
+            openingKillConversion: p.openingKillConversion, openingDeathConversion: p.openingDeathConversion,
+            bestWeapon: p.bestWeapon?.itemName ?? p.bestWeapon ?? null, mostKilled: p.killedPlayer === "N/A" ? null : p.killedPlayer, killedMostBy: p.killedBy?.itemName ?? null,
+          })),
+      };
     },
   );
 
@@ -391,6 +401,177 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       const r: Json = await internal!.progressReport(id, y, "annual").catch(notShared);
       const stats = Object.fromEntries(Object.entries(r).filter(([k]) => !NOT_STATS.test(k)).map(([k, v]) => [k, statsOnly(v)]));
       return { year: y, ...stats };
+    },
+  );
+
+  tool(
+    "get_player_overview",
+    "unofficial",
+    {
+      title: "Get player overview",
+      summary: "The side panel of a Leetify profile: matches played per platform (Valve matchmaking, FACEIT with nickname and Elo, Steam account level, bans), latest and best rank per mode and map, how often the player recently queued solo or with 2-5, Leetify Pro, and the current CS2 operation progress.",
+      details: '"ranks": latest and max per data source (and map, for Competitive and Wingman), sorted by mode; Premier values are CS Rating, Competitive/Wingman 1-18 skill groups (0 = none), FACEIT levels 1-10. "party_sizes" counts the recent matches by party size. "operation": coin and xp of the current operation, position among friends and worldwide.',
+      inputSchema: { player: h.player },
+    },
+    async ({ player }) => {
+      const id = await steam64(player);
+      const [meta, side, op] = await Promise.all([internal!.profileMeta(id), internal!.platforms(id), internal!.operations(id).catch(() => null)]);
+      const fc = side.platforms?.faceit;
+      const mm = side.platforms?.matchmaking;
+      return {
+        name: meta.name,
+        steam64_id: id,
+        leetify_user_id: meta.leetifyUserId,
+        leetify_pro: meta.isProPlan ?? false,
+        leetify_staff: meta.isLeetifyStaff ?? false,
+        badges: meta.badges ?? [],
+        matchmaking: mm ? { total_matches: mm.totalGames, steam_account_level: mm.accountLevel, last_match_at: mm.latestGameFinishedAt, banned_at: mm.bannedAt, is_private: mm.isPrivate } : null,
+        faceit: fc ? { nickname: fc.nickname, elo: fc.latestElo, total_matches: fc.totalGames, badges: fc.badges, last_match_at: fc.latestGameFinishedAt, banned_at: fc.bannedAt } : null,
+        ranks: (side.ranks ?? [])
+          .filter((r: Json) => r.latest || r.max)
+          .map((r: Json) => ({ data_source: r.dataSource, map_name: r.mapName, latest: r.latest, max: r.max, last_match_at: r.latestGameFinishedAt })),
+        party_sizes: side.recentPartySizes ?? null,
+        operation: op?.unearthed
+          ? { name: "unearthed", coin: op.unearthed.coin, xp: op.unearthed.xp, position_friends: op.unearthed.posFriends, position_world: op.unearthed.posWorld }
+          : op ?? null,
+      };
+    },
+  );
+
+  tool(
+    "get_crosshair",
+    "unofficial",
+    {
+      title: "Get crosshair",
+      summary: "The player's current CS2 crosshair settings as Leetify saw them in their matches (style, size, gap, thickness, color, outline, center dot…), with the share code to import it, and earlier crosshairs.",
+      details: 'share_code is Leetify\'s share code of the crosshair (paste it on leetify.com or in tools that read it; it is not necessarily the "CSGO-…" code of the game\'s own import). Colors are 0-255 RGB(A) values; length/gap/thickness are the cl_crosshair* values. last_used_at is when it was last seen in a match. "previous" lists earlier crosshairs with their share codes.',
+      inputSchema: { player: h.player },
+    },
+    async ({ player }) => {
+      const id = await steam64(player);
+      const meta = await internal!.profileMeta(id);
+      if (!meta.leetifyUserId) throw new LeetifyError("This player has no Leetify account, so Leetify has no crosshair for them.");
+      const x = await internal!.crosshair(meta.leetifyUserId);
+      const shape = ({ shareCode, lastUsedAt, ...rest }: Json) => ({ share_code: shareCode, last_used_at: lastUsedAt, ...rest });
+      const current = Array.isArray(x.current) ? x.current[0] : x.current;
+      return {
+        name: x.username ?? meta.name,
+        steam64_id: id,
+        current: current ? shape(current) : null,
+        previous: (x.previous ?? []).map((c: Json) => ({ share_code: c.shareCode, style: c.style, last_used_at: c.lastUsedAt })),
+      };
+    },
+  );
+
+  tool(
+    "get_recent_form",
+    "unofficial",
+    {
+      title: "Get recent form",
+      summary: "How the player played over their last 30 matches (of one kind): Leetify Rating and what it is made of (opening duels, trades, clutches, retakes, mid-round K/D…), aim and utility ratings, K/D, win rate, accuracy, reaction time, crosshair placement, counter-strafing, utility usage, the stats they are best at (with percentiles) and how their matches spread over aim/utility rating brackets. Also win rate and rating per map over the last 100 matches.",
+      details:
+        'Covers the last 30 5v5 matches of all platforms. Units as named: *_pct are percentages (0-100), *_deg degrees, *_ms milliseconds; leetify_rating values are raw (show ×100 with a sign). "rating_categories" splits the Leetify Rating gained or lost by situation, in Leetify\'s units: compare signs and sizes. "best_stats": score and percentile (0.94 = better than 94% of players) vs. average. "*_rating_brackets": matches per 10-point bracket (0-10, 10-20, … 90-100). "benchmark" is the rank the averages are compared with. "maps" (last 100 matches): win_rate and Leetify Ratings per map.',
+      inputSchema: { player: h.player },
+    },
+    async ({ player }) => {
+      const id = await steam64(player);
+      const [f, maps] = await Promise.all([internal!.recentForm(id, "5v5"), internal!.recentMapStats(id).catch(() => null)]);
+      const r2 = (v: unknown) => (typeof v === "number" ? Math.round(v * 100) / 100 : v ?? null);
+      const r1 = (v: unknown) => (typeof v === "number" ? Math.round(v * 10) / 10 : v ?? null);
+      const pct = (v: unknown) => (typeof v === "number" ? Math.round(v * 1000) / 10 : null);
+      return {
+        steam64_id: id,
+        matches: f.matchesPlayed,
+        win_rate_pct: pct(f.winRate),
+        kd_ratio: f.kdRatio,
+        leetify_rating: f.leetifyRating,
+        ct_leetify_rating: f.ctLeetifyRating,
+        t_leetify_rating: f.tLeetifyRating,
+        rating_categories: f.leetifyRatingCategories,
+        aim_rating: r1(f.aimRating),
+        utility_rating: r1(f.utilityRating),
+        utility_quality_rating: r1(f.utilityQualityRating),
+        utility_quantity_rating: r1(f.utilityQuantityRating),
+        kast_pct: pct(f.kast),
+        headshot_kill_pct: r1(f.headshotKillPercentage),
+        accuracy_pct: r1(f.accuracy),
+        accuracy_enemy_spotted_pct: r1(f.accuracyEnemySpotted),
+        accuracy_head_pct: r1(f.accuracyHead),
+        spray_accuracy_pct: r1(f.sprayAccuracy),
+        counter_strafing_pct: r1(f.counterStrafingShotsGoodRatio),
+        crosshair_placement_deg: r1(f.preaim),
+        reaction_time_ms: typeof f.reactionTime === "number" ? Math.round(f.reactionTime) : null,
+        utility: {
+          flashbangs_thrown: f.flashbangThrown, enemies_flashed_per_flashbang: r2(f.flashbangHitFoePerFlashbang), teammates_flashed_per_flashbang: r2(f.flashbangHitFriendPerFlashbang),
+          enemy_blind_seconds: r2(f.flashbangHitFoeAvgDuration), flashbangs_leading_to_kill: r2(f.flashbangLeadingToKill),
+          he_thrown: f.heThrown, he_enemy_damage_avg: r1(f.heFoesDamageAvg), he_team_damage_avg: r1(f.heFriendsDamageAvg),
+          molotovs_thrown: f.molotovThrown, smokes_thrown: f.smokeThrown, unused_utility_value_on_death: typeof f.utilityOnDeathAvg === "number" ? Math.round(f.utilityOnDeathAvg) : null,
+        },
+        best_stats: (f.topStats ?? []).map((t: Json) => ({ stat: t.skillId, value: t.value, average: t.average, score: t.score, percentile: t.percentile })),
+        aim_rating_brackets: f.aimRatingBrackets,
+        utility_rating_brackets: f.utilityRatingBrackets,
+        benchmark: f.benchmark ?? null,
+        maps: maps
+          ? {
+              counted_matches: maps.countedGames,
+              maps: (maps.maps ?? []).map((m: Json) => ({ map_name: m.mapName, matches: m.matchesPlayed, win_rate_pct: pct(m.winRate), leetify_rating: m.leetifyRating, ct_leetify_rating: m.ctLeetifyRating, t_leetify_rating: m.tLeetifyRating })),
+            }
+          : null,
+      };
+    },
+  );
+
+  tool(
+    "get_seasons",
+    "unofficial",
+    {
+      title: "Get Premier seasons",
+      summary: "The player's CS2 Premier seasons: matches, win rate, K/D and the lowest and highest rank per mode (and per map for Competitive) in each season, plus the highest rank per day or week of the last three months.",
+      details: 'Ranks: Premier ("matchmaking") as CS Rating, Competitive/Wingman as skill groups 1-18 (0 = none, left out), FACEIT as levels. win_rate is a 0-1 fraction. "recent": the last three months as Leetify charts them (by day for active players, otherwise by ISO week such as 2026-W40; "interval" says which), with the highest rank and the matches played per mode.',
+      inputSchema: { player: h.player },
+    },
+    async ({ player }) => {
+      const id = await steam64(player);
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      const [sum, hist] = await Promise.all([internal!.rankSummary(id), internal!.rankHistory(id, tz).catch(() => null)]);
+      const recent = hist
+        ? (hist.chartLabels ?? []).map((period: string, i: number) => {
+            const out: Json = { period };
+            for (const r of hist.maxRank ?? []) if (r.values?.[i]) out[`max_rank_${r.dataSource}`] = r.values[i];
+            for (const m of hist.matchesPlayed ?? []) if (m.values?.[i]) out[`matches_${m.dataSource}`] = m.values[i];
+            return out;
+          })
+        : null;
+      return {
+        steam64_id: id,
+        seasons: (sum.seasons ?? []).map((x: Json) => ({
+          season: x.number, cs2: x.isCs2, matches: x.matchesPlayed, win_rate: x.winRate, kd_ratio: x.kdRatio,
+          ranks: (x.ranks ?? []).filter((r: Json) => r.max || r.min).map((r: Json) => ({ data_source: r.dataSource, map_name: r.mapName, min: r.min, max: r.max })),
+        })),
+        interval: hist?.interval ?? null,
+        recent,
+      };
+    },
+  );
+
+  tool(
+    "get_personal_bests",
+    "unofficial",
+    {
+      title: "Get personal bests",
+      summary: "A player's Leetify records, about 50 of them (most kills, best ADR, best aim and utility rating, best crosshair placement, longest win streak, most multi-kill rounds, sniper/pistol/knife kills…), each with the match it happened in.",
+      details: 'value is formatted by Leetify for display ("54%", "2.66°", "+44.82" for a Leetify Rating): show it as it is. score is the match score, own team first; result is the match result.',
+      inputSchema: { player: h.player },
+    },
+    async ({ player }) => {
+      const id = await steam64(player);
+      const data = await internal!.personalBests(id);
+      return {
+        steam64_id: id,
+        personal_bests: (data.personalBests ?? []).map((b: Json) => ({
+          stat: b.skillId, value: b.value, map_name: b.mapName, result: b.matchResult, score: b.scores, game_id: b.gameId, finished_at: b.gameFinishedAt,
+        })),
+      };
     },
   );
 
@@ -1017,23 +1198,53 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
   );
 
   tool(
-    "get_personal_bests",
+    "get_head_to_head",
     "login",
     {
-      title: "Get personal bests",
-      summary: "The player's personal records on Leetify (e.g. best ADR, most kills, best aim rating, best crosshair placement, longest win streak), each with the match it happened in.",
-      details: "value is in the unit of its type (ratings raw, accuracies and similar as 0-1 fractions, crosshair_placement in degrees, counts as numbers). isPersonalBestInSeason marks a best of the current season.",
-      inputSchema: {},
+      title: "Get head-to-head",
+      summary: "How often the configured player played with and against another player, and how many of those matches they won.",
+      details: "Counts all matches Leetify has of both. win rates are calculated by this server (0-1 fractions).",
+      inputSchema: { player: z.string().min(1).describe("The other player: Steam64 ID, profile URL or vanity name.") },
     },
-    async () => {
-      const id = await steam64(undefined);
-      const data = await internal!.achievements(id);
+    async ({ player }) => {
+      const other = await steam64(player);
+      if (other === (await steam64(undefined))) throw new LeetifyError("That is the configured player: pick someone else to compare with.");
+      const q = await internal!.headToHead(other);
+      const rate = (won: number, n: number) => (n ? Math.round((won / n) * 1000) / 1000 : null);
       return {
-        steam64_id: id,
-        personal_bests: (data.personalBests ?? []).map((b: Json) => ({
-          type: b.type, value: b.value, secondaryValue: b.secondaryValue, mapName: b.mapName, dataSource: b.dataSource,
-          game_id: b.gameId, finished_at: b.gameFinishedAt, isPersonalBestInSeason: b.isPersonalBestInSeason,
-        })),
+        other_steam64_id: other,
+        together: { matches: q.matchesPlayedTogether, won: q.matchesWonTogether, win_rate: rate(q.matchesWonTogether, q.matchesPlayedTogether) },
+        against: { matches: q.matchesPlayedAgainst, won: q.matchesWonAgainst, win_rate: rate(q.matchesWonAgainst, q.matchesPlayedAgainst) },
+      };
+    },
+  );
+
+  tool(
+    "get_match_vs_average",
+    "login",
+    {
+      title: "Get match vs. your average",
+      summary: "One of the configured player's matches next to their usual level: the stats that stood out (value vs. their average, best in the match or team), achievements earned, and the match's Leetify Rating, aim and utility ratings, ADR and kills compared with the average of their last 30 matches.",
+      details: `"standouts": value vs. average of the player, isMatchBest/isTeamBest; Leetify Ratings here are already ×100 (3.17 = +3.17). "achievements": type, value, and receivedByRarity (how many such awards exist per rarity tier). "this_match" vs "average_last_30": leetify_rating raw (×100 with a sign), aim_rating/utility_rating 0-100, opening_duel_attempts a 0-1 share; averages are calculated by this server over the listed matches. Only works for the configured player's own matches.`,
+      inputSchema: { game_id: gameId },
+    },
+    async ({ game_id }) => {
+      const id = game_id.trim();
+      const m = await internal!.yourMatch(id);
+      const games: Json[] = m.youVsYou?.games ?? [];
+      const keys = [...new Set(games.flatMap((g) => Object.keys(g.stats ?? {})))];
+      const avg: Record<string, number> = {};
+      for (const k of keys) {
+        const vals = games.map((g) => g.stats?.[k]).filter((v): v is number => typeof v === "number");
+        if (vals.length) avg[k] = Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10000) / 10000;
+      }
+      const self = games.find((g) => g.gameId === id);
+      return {
+        game_id: id,
+        standouts: (m.identityStats ?? []).map((s: Json) => ({ stat: s.skillId, value: s.value, average: s.average, isMatchBest: s.isMatchBest, isTeamBest: s.isTeamBest })),
+        achievements: (m.collectibleAchievements ?? []).map((a: Json) => ({ type: a.type, value: a.value, secondaryValue: a.secondaryValue, rounds: a.roundNumbers, isPersonalBestInSeason: a.isPersonalBestInSeason, receivedByRarity: a.receivedByRarity })),
+        this_match: self ? { map_name: self.mapName, result: self.matchResult, score: self.score, rounds: self.leetifyRatingRounds, ...self.stats } : null,
+        average_last_30: { matches: games.length, aim_rating_leetify: m.youVsYou?.aimRatingAverage, utility_rating_leetify: m.youVsYou?.utilityRatingAverage, ...avg },
       };
     },
   );
