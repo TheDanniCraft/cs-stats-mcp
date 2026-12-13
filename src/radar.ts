@@ -10,6 +10,7 @@
 import type { Hull, Point } from "./callouts.js";
 import { pretty } from "./callouts.js";
 import type { Json } from "./internal.js";
+import type { NavMesh } from "./navmesh.js";
 
 type Plane = [number, number, number, number];
 type Pos = [number, number, number];
@@ -100,6 +101,10 @@ export interface Calibration {
   scale: number;
   /** Mean distance (game units) of the sampled positions from the nearest callout volume. */
   fit: number;
+  /** What pinned the origin down: the navigation mesh (to a few units) or only the callout volumes (to some tens of units). */
+  method: "navigation mesh" | "callout volumes";
+  /** With the navigation mesh: the share of sampled positions standing on its floor. */
+  on_floor?: number;
 }
 
 const CAP = 150;
@@ -107,15 +112,22 @@ const CAP = 150;
 const MAX_FIT = 40;
 const calibrations = new Map<string, Calibration>();
 
+/** Below this share of positions on the navigation mesh's floor, the mesh doesn't match the round (other map version). */
+const MIN_ON_FLOOR = 0.6;
+
 /**
  * The radar origin of the map in this round file, cached per map and scale once found. Null when the
  * positions don't fit the callout volumes anywhere (the callouts are then left out instead of naming wrong places).
+ *
+ * The callout volumes are coarse and leave gaps, so many origins tens of units apart fit them equally well.
+ * With the map's navigation mesh the result is refined: players stand on its floor, at its height, which
+ * allows only a few units of play.
  */
-export function calibrate(hulls: Hull[], data: Json): Calibration | null {
+export function calibrate(hulls: Hull[], data: Json, nav?: NavMesh | null): Calibration | null {
   const meta = data.meta ?? {};
   if (!meta.mapScale) return null;
   const scale = 1 / meta.mapScale;
-  const key = `${meta.mapName}@${scale}`;
+  const key = `${meta.mapName}@${scale}${nav ? "+nav" : ""}`;
   if (calibrations.has(key)) return calibrations.get(key)!;
   const vols = volumes(hulls);
   const starts: Record<number, Pos[]> = { 2: [], 3: [] };
@@ -171,9 +183,41 @@ export function calibrate(hulls: Hull[], data: Json): Calibration | null {
   }
   const fit = best!.c / pts.length;
   if (fit > MAX_FIT) return null;
-  const result: Calibration = { origin: [Math.round(best!.o[0]), Math.round(best!.o[1])], scale, fit: Math.round(fit * 10) / 10 };
+  let result: Calibration = { origin: [Math.round(best!.o[0]), Math.round(best!.o[1])], scale, fit: Math.round(fit * 10) / 10, method: "callout volumes" };
+  const refined = nav ? onNavMesh(nav, pts, scale, best!.o) : null;
+  if (refined) result = { ...result, origin: refined.origin, method: "navigation mesh", on_floor: refined.share };
   calibrations.set(key, result);
   return result;
+}
+
+/**
+ * The origin near `from` that puts the most positions on the navigation mesh's floor: a coarse and a fine grid,
+ * then the middle of all origins that do (almost) as well as the best, since several neighbours tie.
+ */
+function onNavMesh(nav: NavMesh, pts: Pos[], scale: number, from: [number, number]) {
+  const share = (ox: number, oy: number) => {
+    let n = 0;
+    for (const [x, y, z] of pts) if (nav.onFloor(x * scale + ox, oy - y * scale, z)) n++;
+    return n / pts.length;
+  };
+  let o = from;
+  let s = share(o[0], o[1]);
+  for (const [range, step] of [
+    [200, 10],
+    [12, 2],
+  ]) {
+    const centre = o;
+    for (let i = -range; i <= range; i += step)
+      for (let j = -range; j <= range; j += step) {
+        const v = share(centre[0] + i, centre[1] + j);
+        if (v > s) [o, s] = [[centre[0] + i, centre[1] + j], v];
+      }
+  }
+  if (s < MIN_ON_FLOOR) return null;
+  const ties: [number, number][] = [];
+  for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) if (share(o[0] + i, o[1] + j) >= s - 0.005) ties.push([o[0] + i, o[1] + j]);
+  const mid = (k: 0 | 1) => Math.round(ties.reduce((a, t) => a + t[k], 0) / ties.length);
+  return { origin: [mid(0), mid(1)] as [number, number], share: Math.round(s * 1000) / 1000 };
 }
 
 /** Radar pixels to world coordinates. */
@@ -186,22 +230,19 @@ const RAY = 3000;
 const STEP = 24;
 const WALL = 160;
 
-/** A view ray that stays in the player's own place this far looks along it (down a long corridor, across a site). */
-const ALONG = 300;
-
 /**
  * Where a player is looking: walking from the player along the view direction (yaw, world angle in degrees),
- * the first two places that are not their own (the nearer one first), or their own place when they look along it.
- * The ray stops where it leaves the mapped area for a while (a wall or the void), but it is 2D: it does not know
- * smaller walls, boxes or doors, so it is an approximation.
+ * how far the line of sight runs through their own place (`own`), then the first two other places it reaches,
+ * nearer first. The ray stops where it leaves the mapped area for a while (a wall or the void), but it is 2D:
+ * it does not know smaller walls, boxes or doors, so it is an approximation.
  */
-export function lookingToward(vols: Volume[], from: Point, yaw: number, own: string | null): string[] {
+export function lookingToward(vols: Volume[], from: Point, yaw: number, own: string | null): { own: number; places: string[] } {
   const dx = Math.cos((yaw * Math.PI) / 180);
   const dy = Math.sin((yaw * Math.PI) / 180);
-  const seen: string[] = [];
+  const places: string[] = [];
   let gap = 0;
   let along = 0;
-  for (let d = STEP; d <= RAY && seen.length < 2; d += STEP) {
+  for (let d = STEP; d <= RAY && places.length < 2; d += STEP) {
     const x = from.x + dx * d;
     const y = from.y + dy * d;
     // Floors slope: look a little above and below the player's height too.
@@ -213,9 +254,8 @@ export function lookingToward(vols: Volume[], from: Point, yaw: number, own: str
     }
     gap = 0;
     if (at === own) {
-      if (!seen.length) along = d;
-    } else if (!seen.includes(at)) seen.push(at);
+      if (!places.length) along = d;
+    } else if (!places.includes(at)) places.push(at);
   }
-  if (seen.length) return seen;
-  return own && along >= ALONG ? [own] : [];
+  return { own: own ? along : 0, places };
 }

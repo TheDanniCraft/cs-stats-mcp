@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Hull } from "../src/callouts.js";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { deflateRawSync } from "node:zlib";
+import { fetchNavMesh, parseNav } from "../src/navmesh.js";
 import { calibrate, lookingToward, toWorld, volumes } from "../src/radar.js";
 
 /** An axis-aligned box as a callout volume (z: ±500). */
@@ -49,12 +53,132 @@ test("calibrate gives up when the positions fit no placement of the map", () => 
   assert.equal(calibrate(vols, { meta: { mapName: "de_other", mapScale: 0.2 }, playerPositions: { a: { frames: spread(2) }, b: { frames: spread(3) } } }), null);
 });
 
-test("lookingToward walks the view ray to the next places and stops at walls", () => {
+test("lookingToward walks the view ray through the own place to the next places and stops at walls", () => {
   const vols = volumes(map);
   const at = { x: 250, y: 250, z: 0 };
-  assert.deepEqual(lookingToward(vols, at, 0, "T Spawn"), ["Mid", "CT Spawn"]);
-  assert.deepEqual(lookingToward(vols, at, 180, "T Spawn"), []); // the wall behind, only 250 units of own spawn
-  assert.deepEqual(lookingToward(vols, { x: 600, y: 250, z: 0 }, 180, "Mid"), ["T Spawn"]);
-  assert.deepEqual(lookingToward(vols, { x: 1000, y: 250, z: 0 }, 0, "Mid"), ["CT Spawn"]);
-  assert.deepEqual(lookingToward(vols, { x: 1000, y: 250, z: 0 }, 90, "Mid"), []);
+  assert.deepEqual(lookingToward(vols, at, 0, "T Spawn"), { own: 240, places: ["Mid", "CT Spawn"] });
+  assert.deepEqual(lookingToward(vols, at, 180, "T Spawn"), { own: 240, places: [] }); // the wall behind the spawn
+  assert.deepEqual(lookingToward(vols, { x: 600, y: 250, z: 0 }, 180, "Mid"), { own: 96, places: ["T Spawn"] });
+  assert.deepEqual(lookingToward(vols, { x: 1000, y: 250, z: 0 }, 0, "Mid"), { own: 1488, places: ["CT Spawn"] });
+  assert.deepEqual(lookingToward(vols, { x: 1000, y: 250, z: 0 }, 90, "Mid"), { own: 48, places: [] });
+});
+
+/** A version-35 nav file with the given floor polygons (the parts the parser reads; no areas). */
+function navFile(polys: [number, number, number][][]): Buffer {
+  const out: number[] = [];
+  const u32 = (v: number) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(v >>> 0);
+    out.push(...b);
+  };
+  const f32 = (v: number) => {
+    const b = Buffer.alloc(4);
+    b.writeFloatLE(v);
+    out.push(...b);
+  };
+  u32(0xfeedface);
+  u32(35);
+  u32(1);
+  u32(1);
+  const corners = polys.flat();
+  u32(corners.length);
+  for (const c of corners) c.forEach(f32);
+  u32(polys.length);
+  let i = 0;
+  for (const p of polys) {
+    out.push(p.length);
+    for (const _ of p) u32(i++);
+    u32(0);
+  }
+  u32(0); // no areas follow in this test file
+  return Buffer.from(out);
+}
+
+test("parseNav reads the floor polygons; onFloor checks position and height", () => {
+  const nav = parseNav(navFile([
+    [[0, 0, 100], [200, 0, 100], [200, 200, 100], [0, 200, 100]],
+    [[200, 0, 100], [400, 0, 200], [400, 200, 200], [200, 200, 100]], // a ramp up to 200
+  ]));
+  assert.equal(nav.floors.length, 2);
+  assert.ok(nav.onFloor(100, 100, 100));
+  assert.ok(nav.onFloor(300, 100, 150)); // halfway up the ramp
+  assert.ok(!nav.onFloor(300, 100, 100));
+  assert.ok(!nav.onFloor(100, 100, 300)); // above the floor (another storey)
+  assert.ok(!nav.onFloor(500, 100, 200));
+  assert.throws(() => parseNav(Buffer.from("not a nav file")), /not a navigation mesh/);
+});
+
+test("calibrate refines the origin on the navigation mesh to a few units", () => {
+  // the same made-up map as above, with its floor: z 0 everywhere the players walk
+  const nav = parseNav(navFile([
+    [[0, 0, 0], [500, 0, 0], [500, 500, 0], [0, 500, 0]],
+    [[500, 200, 0], [2500, 200, 0], [2500, 300, 0], [500, 300, 0]],
+    [[2500, 0, 0], [3000, 0, 0], [3000, 500, 0], [2500, 500, 0]],
+  ]));
+  const cal = calibrate(map, round("de_navtest", [-1000, 2000], 5), nav);
+  assert.ok(cal);
+  assert.equal(cal.method, "navigation mesh");
+  assert.equal(cal.on_floor, 1);
+  assert.ok(Math.abs(cal.origin[0] + 1000) <= 60 && Math.abs(cal.origin[1] - 2000) <= 10, `origin ${cal.origin}`);
+});
+
+/** A zip of deflated files, as awpy-data's navs.zip. */
+function zip(files: Record<string, Buffer>): Buffer {
+  const parts: Buffer[] = [];
+  const dir: Buffer[] = [];
+  let offset = 0;
+  for (const [name, data] of Object.entries(files)) {
+    const packed = deflateRawSync(data);
+    const n = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(n.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(packed.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(n.length, 28);
+    central.writeUInt32LE(offset, 42);
+    parts.push(local, n, packed);
+    dir.push(central, n);
+    offset += 30 + n.length + packed.length;
+  }
+  const cd = Buffer.concat(dir);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+
+test("fetchNavMesh reads one map from the zip, with or without range requests", async () => {
+  const square = navFile([[[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]]]);
+  // filler before the wanted file, so it does not sit in the zip's last 64 KB
+  const body = zip({ "de_other.nav": Buffer.alloc(200_000, 7), "de_test.nav": square, "de_last.nav": Buffer.from(Array.from({ length: 120_000 }, (_, i) => (i * 7919) % 251)) });
+  const ranges: string[] = [];
+  let rangeSupport = true;
+  const server = createServer((req, res) => {
+    const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+    if (!rangeSupport || !m) return res.writeHead(200).end(body);
+    ranges.push(req.headers.range!);
+    const [a, b] = [Number(m[1]), Math.min(Number(m[2]), body.length - 1)];
+    res.writeHead(206, { "Content-Range": `bytes ${a}-${b}/${body.length}` }).end(body.subarray(a, b + 1));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/navs.zip`;
+  try {
+    const nav = await fetchNavMesh(url, "de_test", 5000);
+    assert.equal(nav?.floors.length, 1);
+    assert.ok(nav!.onFloor(50, 50, 0));
+    assert.equal(ranges.length, 3); // size, directory, the one file
+    assert.equal(await fetchNavMesh(url, "de_missing", 5000), null);
+    rangeSupport = false;
+    assert.equal((await fetchNavMesh(url, "de_test", 5000))?.floors.length, 1);
+  } finally {
+    server.close();
+  }
 });

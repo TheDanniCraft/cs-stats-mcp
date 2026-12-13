@@ -2,7 +2,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../src/config.js";
 
-const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT", "LEETIFY_UNOFFICIAL", "LEETIFY_SESSION_TOKEN", "CS2_CALLOUTS_URL"];
+const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT", "LEETIFY_UNOFFICIAL", "LEETIFY_SESSION_TOKEN", "CS2_CALLOUTS_URL", "CS2_NAVMESH_URL"];
 const saved = Object.fromEntries(VARS.map((v) => [v, process.env[v]]));
 afterEach(() => {
   for (const v of VARS) saved[v] === undefined ? delete process.env[v] : (process.env[v] = saved[v]);
@@ -58,4 +58,13 @@ test("callouts come from awpy-data unless set elsewhere or off", () => {
   assert.equal(loadConfig([]).calloutsUrl, "");
   env({ LEETIFY_API_KEY: "k", CS2_CALLOUTS_URL: "https://example.invalid/c.json" });
   assert.equal(loadConfig([]).calloutsUrl, "https://example.invalid/c.json");
+});
+
+test("navigation meshes come from awpy-data unless set elsewhere or off", () => {
+  env({ LEETIFY_API_KEY: "k" });
+  assert.match(loadConfig([]).navMeshUrl, /awpy-data\/releases\/latest\/download\/navs\.zip$/);
+  env({ LEETIFY_API_KEY: "k", CS2_NAVMESH_URL: "off" });
+  assert.equal(loadConfig([]).navMeshUrl, "");
+  env({ LEETIFY_API_KEY: "k", CS2_NAVMESH_URL: "https://example.invalid/n.zip" });
+  assert.equal(loadConfig([]).navMeshUrl, "https://example.invalid/n.zip");
 });

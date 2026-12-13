@@ -6,6 +6,7 @@
  */
 
 import { CALLOUTS_URL } from "./callouts.js";
+import { NAVMESH_URL } from "./navmesh.js";
 
 /**
  * There is no mode switch: the server adapts to what is configured.
@@ -38,6 +39,8 @@ export interface Config {
   internalBaseUrl: string;
   /** Source of the CS2 callout volumes for get_position_stats; empty turns callouts off. */
   calloutsUrl: string;
+  /** Source of the CS2 navigation meshes for get_round_recap; empty leaves them out. */
+  navMeshUrl: string;
   /** Token required by the HTTP endpoint (Bearer header or ?token=). Strongly recommended when the server holds a key. */
   authToken?: string;
 }
@@ -46,6 +49,13 @@ export interface Config {
 function calloutsUrl(): string {
   const v = str("CS2_CALLOUTS_URL");
   if (v === undefined) return CALLOUTS_URL;
+  return v.toLowerCase() === "off" ? "" : v;
+}
+
+/** CS2_NAVMESH_URL: another source of the navigation meshes (a zip of <map>.nav files), or "off". */
+function navMeshUrl(): string {
+  const v = str("CS2_NAVMESH_URL");
+  if (v === undefined) return NAVMESH_URL;
   return v.toLowerCase() === "off" ? "" : v;
 }
 
@@ -122,5 +132,6 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     sessionToken,
     internalBaseUrl: (str("LEETIFY_INTERNAL_BASE_URL") ?? "https://api.cs-prod.leetify.com").replace(/\/+$/, ""),
     calloutsUrl: calloutsUrl(),
+    navMeshUrl: navMeshUrl(),
   };
 }

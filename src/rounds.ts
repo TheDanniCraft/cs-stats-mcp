@@ -5,6 +5,7 @@
  */
 import { type Hull, placeName } from "./callouts.js";
 import type { Json } from "./internal.js";
+import type { NavMesh } from "./navmesh.js";
 import { calibrate, lookingToward, toWorld as worldOf, volumeAt, volumes } from "./radar.js";
 
 /** CS2 round end reasons as the 2D viewer numbers them. */
@@ -60,6 +61,8 @@ export interface RecapOptions {
   player?: string;
   /** The callout volumes of the map, when available. */
   hulls?: Hull[] | null;
+  /** The map's navigation mesh, when available: pins the radar origin down to a few units. */
+  nav?: NavMesh | null;
 }
 
 /** A readable recap of one round from its 2D viewer timeline. `roundMeta` is the round's entry in the meta file. */
@@ -72,15 +75,29 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   const at = (tick: number) => r1((tick - start) / rate);
 
   // Radar pixels to world coordinates, worked out from the positions and the callout volumes (see radar.ts).
-  const cal = opts.hulls?.length ? calibrate(opts.hulls, data) : null;
+  const cal = opts.hulls?.length ? calibrate(opts.hulls, data, opts.nav) : null;
   const hulls = cal ? opts.hulls! : null;
   const vols = hulls ? volumes(hulls) : [];
   const place = (p: Pos | undefined) => (p && hulls ? placeName(hulls, worldOf(cal!, p)) : null);
-  /** The places a player at this frame is looking toward, nearer first (empty when unknown). */
+  /** A view ray that runs this far through the player's own place looks into it (e.g. both players in Connector). */
+  const INTO_OWN = 48;
+  /** A view ray that stays this far in the player's own place looks along it, not past it. */
+  const ALONG_OWN = 300;
+  /** The places a player at this frame is looking toward, nearer first: their own place when they look into it, then up to two more. */
   const toward = (p: Pos | undefined, yaw: number | undefined): string[] => {
     if (!p || !hulls || typeof yaw !== "number") return [];
     const w = worldOf(cal!, p);
-    return lookingToward(vols, w, yaw, volumeAt(vols, w.x, w.y, w.z) ?? place(p));
+    const own = volumeAt(vols, w.x, w.y, w.z) ?? place(p);
+    const v = lookingToward(vols, w, yaw, own);
+    return own && v.own >= INTO_OWN ? [own, ...v.places] : v.places;
+  };
+  /** What a player watches from a spot: the next place along the line of sight, or their own when they look along it. */
+  const watched = (p: Pos | undefined, yaw: number | undefined): string | null => {
+    if (!p || !hulls || typeof yaw !== "number") return null;
+    const w = worldOf(cal!, p);
+    const own = volumeAt(vols, w.x, w.y, w.z) ?? place(p);
+    const v = lookingToward(vols, w, yaw, own);
+    return v.places[0] ?? (own && v.own >= ALONG_OWN ? own : null);
   };
 
   const players: Record<string, Json> = data.playerPositions ?? {};
@@ -143,7 +160,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
           let seg = path[path.length - 1];
           if (seg?.place === where) seg.to_s = at(t);
           else path.push((seg = { from_s: at(t), to_s: at(t), place: where, views: {} }));
-          const view = toward(f?.position, f?.yaw)[0];
+          const view = watched(f?.position, f?.yaw);
           if (view) seg.views[view] = (seg.views[view] ?? 0) + 1;
         }
       }
@@ -263,7 +280,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   return {
     map,
     callouts: hulls
-      ? "CS2 place names; the radar position was worked out from the players' positions, and 'toward'/'watching' (where a player looked) ignore smaller walls and boxes, so they are approximate"
+      ? `CS2 place names; the radar position was worked out from the players' positions and the map's ${cal!.method === "navigation mesh" ? "navigation mesh (to a few units)" : "callout volumes only (to some tens of units: place names near a border can be off)"}; 'toward'/'watching' (where a player looked) ignore smaller walls and boxes, so they are approximate`
       : opts.hulls?.length
         ? "not available (the positions did not fit this map's callout data, e.g. a newer map version)"
         : "not available for this map (no callout data, e.g. a community map)",

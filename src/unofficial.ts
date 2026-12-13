@@ -200,7 +200,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       title: "Get round recap",
       summary: "What happened in one round of a match, from Leetify's 2D replay: every player's buy (money, weapons, armor, kit, bomb), their path through the map as CS2 callouts with times and where they were looking (e.g. Heaven from 0:05 to 0:25, watching Connector), their shooting (bursts with weapon, place, direction and kills), every kill with weapon, headshot, wallbang/through smoke and where attacker and victim stood, every smoke, flash, HE and molotov with thrower, where it was thrown from and where it landed, and the bomb plant, defuse or explosion. Without round: the list of all rounds with winner, reason and score.",
       details:
-        'Times "t", "from_s", "to_s" are seconds since the round went live (end of freeze time); negative = during freeze time. "path" lists the places one after another with the time span spent there (sampled once per second) and "watching": the places the player faced there for 2 s or more, longest first. "toward" (on shooting) lists up to two places along the line of sight, nearer first. View directions follow a 2D line of sight that stops at the edge of the mapped area but not at smaller walls or boxes, so they are approximate. Places are CS2 callouts from the map files; the radar position of the map is worked out from the players\' positions, so any map with callout data works ("callouts" says when they are not available; then only events without places are given). Shots are matched to the player standing where they were fired; knife swings and grenade throws are not shooting. Grenade throwers are the teammate nearest to where the grenade\'s flight started. Use this to tell the story of a round (where the team went, who held what, how the kills and the plant happened). Pass player to see only that player\'s path and the events they were part of. score_after is per side. Leetify has the 2D replay for most matchmaking and FACEIT matches it analysed with a demo.',
+        'Times "t", "from_s", "to_s" are seconds since the round went live (end of freeze time); negative = during freeze time. "path" lists the places one after another with the time span spent there (sampled once per second) and "watching": the places the player faced there for 2 s or more, longest first. "toward" (on shooting) lists the places along the line of sight, nearer first: the shooter\'s own place first when they aimed into it (both players in Connector), then up to two more. View directions follow a 2D line of sight that stops at the edge of the mapped area but not at smaller walls or boxes, so they are approximate. Places are CS2 callouts from the map files; the radar position of the map is worked out from the players\' positions (on the map\'s navigation mesh to a few units, else from the callout volumes alone), so any map with callout data works ("callouts" says when they are not available; then only events without places are given). Shots are matched to the player standing where they were fired; knife swings and grenade throws are not shooting. Grenade throwers are the teammate nearest to where the grenade\'s flight started. Use this to tell the story of a round (where the team went, who held what, how the kills and the plant happened). Pass player to see only that player\'s path and the events they were part of. score_after is per side. Leetify has the 2D replay for most matchmaking and FACEIT matches it analysed with a demo.',
       inputSchema: {
         game_id: gameId,
         round: z.number().int().min(1).max(60).optional().describe("Round number (1 = first). Omit for the list of all rounds."),
@@ -217,7 +217,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       const list = roundList(meta);
       const entry = (meta.rounds ?? []).find((r: Json) => r.roundNumber === round);
       if (!entry) throw new LeetifyError(`This match has rounds 1 to ${meta.rounds?.length ?? 0}.`);
-      const [data, callouts] = await Promise.all([internal!.viewerRound(id, round), internal!.callouts()]);
+      const [data, callouts, nav] = await Promise.all([internal!.viewerRound(id, round), internal!.callouts(), internal!.navMesh(meta.mapName)]);
       const only = player ? await steam64(player) : undefined;
       if (only && !data.playerPositions?.[only]) throw new LeetifyError("That player did not play in this round.");
       const info = list.find((r) => r.round === round);
@@ -228,7 +228,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         reason: info?.reason,
         score_after: info?.score_after,
         duration_s: info?.duration_s,
-        ...recapRound(data, entry, { player: only, hulls: callouts?.[meta.mapName] }),
+        ...recapRound(data, entry, { player: only, hulls: callouts?.[meta.mapName], nav }),
       };
     },
   );

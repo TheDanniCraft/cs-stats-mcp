@@ -9,6 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { type CalloutData, fetchCallouts } from "./callouts.js";
+import { fetchNavMesh, type NavMesh } from "./navmesh.js";
 import { cached, LeetifyError } from "./leetify.js";
 
 /** Loosely typed: the shapes are Leetify's internal ones and are passed through. */
@@ -23,6 +24,8 @@ export interface InternalOptions {
   sessionToken?: string;
   /** Where the CS2 callout volumes come from (see callouts.ts); empty turns callouts off. */
   calloutsUrl?: string;
+  /** Where the CS2 navigation meshes come from (see navmesh.ts); empty turns them off. */
+  navMeshUrl?: string;
 }
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -40,6 +43,13 @@ export class InternalClient {
 
   get hasSession(): boolean {
     return !!this.opts.sessionToken;
+  }
+
+  /** The walkable floor of one map (not Leetify data; cached for a day). Null when turned off, unavailable or unknown. */
+  navMesh(map: string): Promise<NavMesh | null> {
+    const url = this.opts.navMeshUrl;
+    if (!url || !/^[a-z0-9_]+$/.test(map)) return Promise.resolve(null);
+    return cached(`navmesh:${url}:${map}`, DAY, () => fetchNavMesh(url, map, Math.max(this.opts.timeoutMs, 15000))).catch(() => null);
   }
 
   /** CS2 callout volumes of all maps (not Leetify data; cached for a day). Null when turned off or unavailable. */
