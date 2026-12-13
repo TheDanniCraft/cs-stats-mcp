@@ -43,6 +43,8 @@ const PLANT_S = 3.1;
 const MIN_PLANT_HOLD_S = 0.4;
 /** How far past a bombsite callout (game units) a plant can still happen. */
 const SITE_REACH = 250;
+/** How far from a dropped weapon or a dead player (game units) a pickup can be. */
+const PICKUP_REACH = 400;
 /** Buying is open this long after freeze time ends (CS2's mp_buytime). */
 const BUY_TIME_S = 20;
 /** Defusing takes 10 s, 5 s with a kit; a kit costs $400. */
@@ -620,7 +622,9 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       for (const w of c.items) {
         const src = loose
           .filter((l) => !l.taken && l.w === w && l.tick <= c.tick && !(l.from === c.id && l.tick === c.tick) && (l.died || frameAt(l.from, l.tick)?.teamNumber === frameAt(c.id, c.tick)?.teamNumber))
-          .sort((a, b) => dist(a.at, at0) - dist(b.at, at0))[0];
+          .sort((a, b) => dist(a.at, at0) - dist(b.at, at0))
+          // a weapon is picked up where it lies (a thrown drop rolls a little), not across the map
+          .filter((l) => dist(l.at, at0) <= PICKUP_REACH)[0];
         // a weapon a teammate bought and dropped for them in the same moment
         const giver = src ? undefined : spends.find((x) => !x.used && x.id !== c.id && x.team === frameAt(c.id, c.tick)?.teamNumber && x.tick <= c.tick && c.tick - x.tick <= 2 * rate);
         if (giver) {
@@ -640,6 +644,18 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     const drop = events.find((e) => e.event === "weapon dropped" && e.by === name(l.from) && e.tick <= l.tick && l.tick - e.tick <= rate && e.items.includes(short(l.w)));
     if (drop) (drop.picked_up_by ??= []).push({ weapon: short(l.w), by: name(l.taken) });
   }
+  // In freeze time the replay sometimes mirrors a player's drop or pickup into an enemy's inventory for a moment: a pickup
+  // from nobody, or a drop nobody takes, at the very tick an enemy drops or takes the same weapon, is that echo.
+  const teamOf = new Map(Object.keys(players).map((id) => [name(id), frameAt(id, ts0)?.teamNumber]));
+  const echo = (e: Json) => {
+    if (e.tick >= start) return false;
+    const enemy = (o: Json) => o !== e && o.tick === e.tick && teamOf.get(o.by) !== teamOf.get(e.by);
+    if (e.event === "weapon picked up" && !e.from) return events.some((o) => enemy(o) && o.event === "weapon dropped" && o.items.includes(e.weapon));
+    if (e.event === "weapon dropped" && !e.picked_up_by) return events.some((o) => enemy(o) && o.event === "weapon picked up" && e.items.includes(o.weapon));
+    return false;
+  };
+  const echoes = events.filter(echo);
+  for (const e of echoes) events.splice(events.indexOf(e), 1);
 
   if (planted !== undefined) {
     const carrier = nearestT(planted - 1, bomb.position);
