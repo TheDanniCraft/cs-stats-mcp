@@ -423,12 +423,18 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   }
 
   // Damage that didn't kill (the killing blow is the kill event): one event per attacker and victim and second.
+  // A group ends when someone else hits the victim or a kill happens in between, so health_after and trade_attempt stay in order.
   const groups: (typeof hits)[] = [];
+  const lastOf = new Map<string, (typeof hits)>();
   for (const x of hits) {
     if (only && x.victim !== only && x.by !== only) continue;
-    const g = groups.find((g) => g[0].victim === x.victim && g[0].by === x.by && x.tick - g[g.length - 1].tick <= rate);
-    if (g) g.push(x);
-    else groups.push([x]);
+    const g = lastOf.get(x.victim);
+    const killBetween = g && deaths.some((d) => d.startTick > g[g.length - 1].tick && d.startTick <= x.tick);
+    if (g && g[0].by === x.by && x.tick - g[g.length - 1].tick <= rate && !killBetween) g.push(x);
+    else {
+      groups.push([x]);
+      lastOf.set(x.victim, groups[groups.length - 1]);
+    }
   }
   for (const g of groups) {
     const first = g[0];
