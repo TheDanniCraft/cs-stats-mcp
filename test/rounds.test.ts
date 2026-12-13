@@ -148,3 +148,25 @@ test("the lineup shows what a player bought after freeze time", () => {
   // the flash at 35 s is after buy time: not part of the buy
   assert.deepEqual([r.players[0].money_after_buy, r.players[0].weapons, r.players[0].armor], [1300, ["glock", "ak47"], 100]);
 });
+
+test("money at the start, economy per side and the pistol round", () => {
+  const frames = (side: number, weapon: string, money: number, after: number) => ({
+    0: fr(side, 0, { weapons: [weapon], currentMoney: money, armor: 0 }),
+    64: fr(side, 0, { weapons: [weapon], currentMoney: after, armor: after < money ? 100 : 0 }),
+  });
+  const r: any = recapRound(
+    {
+      meta: { mapName: "de_test", mapScale: 1, fromTick: 0, toTick: 2000, tickRate: 64, roundFreezeEndTick: 64 },
+      playerPositions: {
+        a: { name: "A", frames: frames(2, "weapon_glock", 800, 150) },
+        b: { name: "B", frames: frames(3, "weapon_usp_silencer", 800, 800) },
+      },
+      playerDeathEvents: {},
+      shots: { frames: {} },
+    },
+    undefined,
+  );
+  assert.equal(r.round_type, "pistol round");
+  assert.deepEqual([r.players[0].money_at_start, r.players[0].money_after_buy], [800, 150]);
+  assert.deepEqual(r.economy, { T: { money_at_start: 800, money_after_buy: 150 }, CT: { money_at_start: 800, money_after_buy: 800 } });
+});
