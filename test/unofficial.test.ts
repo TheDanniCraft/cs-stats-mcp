@@ -188,15 +188,16 @@ describe("unofficial, no login", () => {
     const other = r.players.find((p: { steam64Id: string }) => p.steam64Id === OTHER);
     assert.deepEqual([other.side, other.defuse_kit, other.kills, other.survived, other.shots, other.damage_taken], ["CT", true, 0, false, 0, 100]);
     assert.deepEqual(r.events, [
-      { t: 1, event: "bomb dropped", by: "Test Player", place: "T Spawn" },
+      { t: -2, event: "spawned with the bomb", by: "Test Player", place: "T Spawn" },
+      { t: 1, event: "bomb dropped", by: "Test Player", place: "T Spawn", came_to_rest_at: "T Spawn" },
       { t: 1.9, event: "smoke", side: "T", thrower: "Test Player", thrown_from: "T Spawn", aimed_toward: ["T Spawn", "Ramp"], landed_at: "Ramp", lasted_s: 18 },
       { t: 2.1, event: "shooting", by: "Test Player", side: "T", weapon: "glock", shots: 1, place: "T Spawn", toward: ["T Spawn", "Ramp"] },
       { t: 2.4, event: "damage", victim: "Other Player", victim_side: "CT", victim_place: "Ramp", by: "Test Player", by_place: "T Spawn", weapon: "glock", damage: 27, health_after: 73 },
-      { t: 3, event: "bomb picked up", by: "Test Player", place: "Ramp" },
+      { t: 3, event: "bomb picked up", by: "Test Player", place: "T Spawn" },
       { t: 3.9, event: "shooting", by: "Test Player", side: "T", weapon: "ak47", shots: 2, until_s: 4.3, place: "Ramp", toward: ["Ramp", "T Spawn"], kills: 1 },
       { t: 4.3, event: "kill", attacker: "Test Player", attacker_side: "T", attacker_place: "Ramp", victim: "Other Player", victim_side: "CT", victim_place: "Ramp", weapon: "ak47", headshot: true, through_smoke: true },
-      { t: 7.4, event: "bomb planted", by: "Test Player", place: "Ramp" },
-      { t: 16.8, event: "bomb exploded" },
+      { t: 7.4, event: "bomb planted", by: "Test Player", place: "Ramp", started_planting_s: 4.3 },
+      { t: 17.8, event: "bomb exploded" },
     ]);
     assert.match(r.how_to_read, /Trade: killing the enemy who killed a teammate within 5 s/);
     const mine = await call(c, "get_round_recap", { game_id: "g1", round: 1, player: OTHER });

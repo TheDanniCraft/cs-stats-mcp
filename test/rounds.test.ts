@@ -69,7 +69,7 @@ const retake = {
   detonatedFlashbangsPositions: { 1: { startTick: 1010, position: P(600), teamNumber: 2 } },
   plantedBombPosition: {
     position: P(600),
-    frames: { 60: { isPlanted: true, secondsToDetonationLeft: 40 }, 1100: { isPlanted: true, secondsToDetonationLeft: 7.5, isBeingDefused: true }, 1340: { isPlanted: true, hasExploded: true, secondsToDetonationLeft: 0 } },
+    frames: { 60: { isPlanted: true, secondsToDetonationLeft: 40 }, 1100: { isPlanted: true, secondsToDetonationLeft: 6.5, isBeingDefused: true }, 1340: { isPlanted: true, hasExploded: true, secondsToDetonationLeft: 0 } },
   },
 };
 
@@ -85,4 +85,25 @@ test("trades, a defuse a kit would have won, who a flash blinded", () => {
   );
   const flash = r.events.find((e: any) => e.event === "flashbang");
   assert.deepEqual(flash.blinded, [{ player: "CT Two", side: "CT", s: 2 }]);
+});
+
+test("a plant cut short by a kill, and the bomb dropped where the carrier died", () => {
+  const still = timeline(100, 150, () => fr(2, 50, { weapon: "weapon_c4", hasC4: true }));
+  const r: any = recapRound(
+    {
+      meta: { mapName: "de_test", mapScale: 1, fromTick: 0, toTick: 640, tickRate: 64, roundFreezeEndTick: 0 },
+      playerPositions: { t1: { name: "T One", frames: { 0: fr(2, 0, { hasC4: true }), ...still } }, ct1: { name: "CT One", frames: { 0: fr(3, 300), 300: fr(3, 300) } } },
+      deadPlayerPositions: { t1: { frames: { 150: { position: P(50) } } } },
+      playerDeathEvents: { a: { attackerSteam64Id: "ct1", attackerName: "CT One", attackerTeamNumber: 3, victimSteam64Id: "t1", victimName: "T One", victimTeamNumber: 2, startTick: 150, weapon: "weapon_ak47" } },
+      droppedBombPositions: { frames: timeline(151, 300, () => ({ position: P(50) })) },
+      shots: { frames: {} },
+    },
+    undefined,
+  );
+  const bomb = r.events.filter((e: any) => /bomb|plant/.test(e.event)).map((e: any) => [e.t, e.event, e.by, e.outcome ?? e.on_death ?? null]);
+  assert.deepEqual(bomb, [
+    [0, "spawned with the bomb", "T One", null],
+    [3.1, "plant started", "T One", "killed while planting"],
+    [4.7, "bomb dropped", "T One", true],
+  ]);
 });

@@ -103,7 +103,7 @@ const viewerRound = {
   // a shot by ME from spawn that hits OTHER (100 → 73), two rifle shots by ME (yaw 180 = west, toward T Spawn) and a knife swing by OTHER, which is not shooting
   shots: { frames: { 130: { shots: [{ yaw: 0, position: pos(10) }] }, 100: { shots: [{ yaw: 90, position: pos(152) }] }, 190: { shots: [{ yaw: 180, position: pos(150) }] }, 200: { shots: [{ yaw: 180, position: pos(150) }] } } },
   // ME drops the bomb at spawn and picks it up again on the way
-  droppedBombPositions: { frames: { 96: { position: pos(12) }, 97: { position: pos(12) } } },
+  droppedBombPositions: { frames: Object.fromEntries(Array.from({ length: 64 }, (_, i) => [96 + i, { position: pos(12) }])) },
   plantedBombPosition: { position: pos(150), frames: { 300: { isPlanted: true, hasExploded: false, isBeingDefused: false }, 600: { isPlanted: true, hasExploded: true, isBeingDefused: false } } },
 };
 

@@ -38,6 +38,11 @@ const HE_REACH = 400;
 const SHOT_REACH = 48;
 /** A kill within this many seconds of the enemy killing a teammate trades that teammate (Leetify's window). */
 const TRADE_S = 5;
+/** Planting takes 3.1 s (measured in a match demo); standing still this long with the bomb in hand is a plant attempt. */
+const PLANT_S = 3.1;
+const MIN_PLANT_HOLD_S = 0.4;
+/** How far past a bombsite callout (game units) a plant can still happen. */
+const SITE_REACH = 250;
 /** Defusing takes 10 s, 5 s with a kit; a kit costs $400. */
 const DEFUSE_S = 10;
 const DEFUSE_KIT_S = 5;
@@ -431,41 +436,90 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     });
   }
 
-  // The bomb: every time it changed hands, from who carried it frame by frame (dropped on purpose, on death, picked up).
+  // The bomb, every time it changed hands. The replay's list of where the dropped bomb lay is exact (checked against a match
+  // demo); a player's hasC4 can stay set after they dropped it until someone picks it up, so it only says who had it before.
+  const ts0 = Math.min(...[...ticksOf.values()].map((ts) => ts[0] ?? Infinity));
+  const lastFrame = Math.max(...[...ticksOf.values()].map((ts) => ts[ts.length - 1] ?? -Infinity));
   const dropped = data.droppedBombPositions?.frames ?? {};
-  const droppedTicks = Object.keys(dropped).map(num).sort((a, b) => a - b);
-  for (const [id, ts] of ticksOf) {
-    if (only && id !== only) continue;
-    for (let i = 1; i < ts.length; i++) {
-      const had = !!players[id].frames[ts[i - 1]].hasC4;
-      const has = !!players[id].frames[ts[i]].hasC4;
-      // planting it is the plant event, not a drop
-      if (had === has || (planted !== undefined && planted >= ts[i - 1] - 2 && planted <= ts[i] + 2)) continue;
-      const f = players[id].frames[ts[i]];
-      if (has) events.push({ t: at(ts[i]), tick: ts[i], event: "bomb picked up", by: name(id), place: place(f.position) });
-      else {
-        // where it came to rest: the last dropped-bomb position before anyone picked it up again
-        const rest = droppedTicks.filter((t) => t >= ts[i]);
-        let end = rest[0];
-        for (const t of rest) if (t - end <= 2) end = t; else break;
-        events.push({ t: at(ts[i]), tick: ts[i], event: "bomb dropped", by: name(id), place: place(end !== undefined ? dropped[end].position : f.position) });
-      }
-    }
-    // dropped on death: the last frame still has the bomb
-    if (data.deadPlayerPositions?.[id] && players[id].frames[ts[ts.length - 1]]?.hasC4) {
-      events.push({ t: at(ts[ts.length - 1]), tick: ts[ts.length - 1] + 0.5, event: "bomb dropped", by: name(id), on_death: true, place: place(deathPos(id)) });
+  const lying: { from: number; to: number }[] = [];
+  for (const t of Object.keys(dropped).map(num).sort((x, y) => x - y)) {
+    const cur = lying[lying.length - 1];
+    if (cur && t - cur.to <= 2) cur.to = t;
+    else lying.push({ from: t, to: t });
+  }
+  const dist = (a: Pos | undefined, b: Pos | undefined) => (a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) * scale : Infinity);
+  const alive = (id: string, tick: number) => tick <= lastTick(id) + 1 && tick >= (ticksOf.get(id)?.[0] ?? Infinity);
+  /** The T alive at a tick nearest to a spot (the one dropping, picking up or planting the bomb there). */
+  const nearestT = (tick: number, at: Pos, among = Object.keys(players)) =>
+    among.filter((id) => alive(id, tick) && frameAt(id, tick)?.teamNumber === 2).sort((x, y) => dist(frameAt(x, tick)?.position, at) - dist(frameAt(y, tick)?.position, at))[0] ?? null;
+  const bombEvents: Json[] = [];
+  const firstCarrier = Object.keys(players).find((id) => players[id].frames[ticksOf.get(id)![0]]?.hasC4);
+  if (firstCarrier) bombEvents.push({ t: at(ts0), tick: ts0 - 0.5, event: "spawned with the bomb", by: name(firstCarrier), place: place(frameAt(firstCarrier, ts0)?.position) });
+  for (const { from, to } of lying) {
+    const spotAt = dropped[from].position;
+    const carriers = Object.keys(players).filter((id) => frameAt(id, from - 1)?.hasC4 || (data.deadPlayerPositions?.[id] && Math.abs(lastTick(id) - from) <= 3 && frameAt(id, lastTick(id))?.hasC4));
+    const by = nearestT(from - 1, spotAt, carriers.length ? carriers : undefined) ?? carriers[0] ?? null;
+    const onDeath = !!by && !!data.deadPlayerPositions?.[by] && Math.abs(lastTick(by) - from) <= 3;
+    const rest = dropped[to].position;
+    bombEvents.push({ t: at(from), tick: from, event: "bomb dropped", by: name(by), ...(onDeath ? { on_death: true } : {}), place: place(onDeath ? deathPos(by!) : frameAt(by ?? "", from)?.position) ?? place(spotAt), came_to_rest_at: place(rest) });
+    // picked up when it stops lying there before the replay ends (and wasn't planted)
+    if (to < lastFrame - 2 && !(planted !== undefined && Math.abs(planted - to) <= 2)) {
+      // the player whose hasC4 turns on then (exact), else the T nearest to it
+      const took = Object.keys(players).find((id) => id !== by && !frameAt(id, to - 2)?.hasC4 && [to, to + 1, to + 2, to + 3, to + 4].some((t) => frameAt(id, t)?.hasC4));
+      const who = took ?? nearestT(to + 1, rest);
+      bombEvents.push({ t: at(to + 1), tick: to + 1, event: "bomb picked up", by: name(who), place: place(rest) });
     }
   }
+  // a carrier who died with the bomb when the replay has no dropped position for it
+  for (const id of Object.keys(players)) {
+    const end = lastTick(id);
+    if (data.deadPlayerPositions?.[id] && frameAt(id, end)?.hasC4 && !lying.some((l) => Math.abs(l.from - end) <= 3) && !(planted !== undefined && planted <= end))
+      bombEvents.push({ t: at(end), tick: end + 0.5, event: "bomb dropped", by: name(id), on_death: true, place: place(deathPos(id)) });
+  }
+  // Bombsites from the callouts: a plant attempt needs to be at one (the plant zone reaches a bit past the callout).
+  const sites = vols.filter((v) => /bombsite/i.test(v.name));
+  const atSite = (p: Pos | undefined) => {
+    if (!p || !sites.length) return !hulls;
+    const w = worldOf(cal!, p);
+    return sites.some(({ box: [x0, x1, y0, y1] }) => Math.hypot(Math.max(x0 - w.x, 0, w.x - x1), Math.max(y0 - w.y, 0, w.y - y1)) <= SITE_REACH);
+  };
+  // A plant attempt: the carrier stands still with the bomb in hand. The plant itself follows about 3 s later; else it was stopped.
+  for (const [id, ts] of ticksOf) {
+    let still: number | null = null;
+    for (let i = 1; i <= ts.length; i++) {
+      const f = players[id].frames[ts[i]];
+      const prev = players[id].frames[ts[i - 1]];
+      // (not in freeze time, when nobody can move)
+      const isStill = !!f && ts[i] > start && f.weapon === "weapon_c4" && dist(f.position, prev.position) < 1 && atSite(f.position);
+      if (isStill && still === null) still = ts[i - 1];
+      if (isStill) continue;
+      if (still !== null) {
+        const end = ts[i - 1];
+        const held = (end - still) / rate;
+        const plantedHere = planted !== undefined && planted >= still && planted <= end + rate;
+        const died = !!data.deadPlayerPositions?.[id] && lastTick(id) <= end + 2;
+        const roundOver = end >= lastFrame - 2;
+        // standing still with the bomb longer than a plant takes, without dying or the round ending, is just holding it
+        if (held >= MIN_PLANT_HOLD_S && !plantedHere && (held < PLANT_S + 0.2 || died || roundOver)) {
+          bombEvents.push({ t: at(still), tick: still, event: "plant started", by: name(id), place: place(frameAt(id, still)?.position), held_s: r1(held), outcome: died ? "killed while planting" : roundOver ? "round ended" : "stopped" });
+        }
+      }
+      still = null;
+    }
+  }
+  for (const e of bombEvents) if (!only || e.by === name(only)) events.push(e);
 
   if (planted !== undefined) {
-    const carrier = Object.keys(players).find((id) => frameAt(id, planted - 1)?.hasC4);
+    const carrier = nearestT(planted - 1, bomb.position);
     // the bomb's own countdown (40 s in competitive), as the replay gives it
     const timer = bomb.frames[planted].secondsToDetonationLeft;
-    events.push({ t: at(planted), tick: planted, event: "bomb planted", by: name(carrier), place: place(bomb.position), ...(typeof timer === "number" ? { explodes_in_s: r1(timer) } : {}) });
+    events.push({ t: at(planted), tick: planted, event: "bomb planted", by: name(carrier), place: place(bomb.position), started_planting_s: at(planted - PLANT_S * rate), ...(typeof timer === "number" ? { explodes_in_s: r1(timer + 1) } : {}) });
     /** Seconds left on the bomb at a tick. */
     const bombLeft = (tick: number) => {
       const f = bomb.frames[bombTicks.filter((t) => t <= tick).pop() ?? planted];
-      return typeof f?.secondsToDetonationLeft === "number" ? f.secondsToDetonationLeft : typeof timer === "number" ? timer - (tick - planted) / rate : null;
+      // the replay's countdown runs about 1 s short of the real explosion (see "bomb exploded")
+      const left = typeof f?.secondsToDetonationLeft === "number" ? f.secondsToDetonationLeft : typeof timer === "number" ? timer - (tick - planted) / rate : null;
+      return left === null ? null : left + 1;
     };
     // Every defuse attempt: from the defuser's frames, one per stretch of holding E on the bomb.
     const defused = roundMeta?.winReason === 7;
@@ -516,7 +570,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       const end = bombTicks.filter((t) => bomb.frames[t].isBeingDefused).pop();
       if (end !== undefined) events.push({ t: at(end), tick: end + 0.5, event: "bomb defused", bomb_left_s: bombLeft(end) === null ? null : r1(bombLeft(end)!) });
     }
-    if (boom !== undefined) events.push({ t: at(boom), tick: boom, event: "bomb exploded" });
+    // the replay flags the bomb exploded about 1 s before the game's explosion event (measured against a match demo)
+    if (boom !== undefined) events.push({ t: at(boom + rate), tick: boom + rate, event: "bomb exploded" });
   }
 
   events.sort((a, b) => a.tick - b.tick);
