@@ -132,3 +132,19 @@ test("buying, a drop for a teammate, picking up a dead player's rifle", () => {
     ["weapon picked up", "B", "m4a1", "C", ["ak47"]],
   ]);
 });
+
+test("the lineup shows what a player bought after freeze time", () => {
+  const r: any = recapRound(
+    {
+      meta: { mapName: "de_test", mapScale: 1, fromTick: 0, toTick: 2000, tickRate: 64, roundFreezeEndTick: 64 },
+      playerPositions: {
+        a: { name: "A", frames: { 0: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 5000, armor: 0 }), 64: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 5000, armor: 0 }), 160: fr(2, 0, { weapons: ["weapon_glock", "weapon_ak47"], currentMoney: 1300, armor: 100 }), 1200: fr(2, 0, { weapons: ["weapon_glock", "weapon_ak47", "weapon_flashbang"], currentMoney: 1100, armor: 100 }) } },
+      },
+      playerDeathEvents: {},
+      shots: { frames: {} },
+    },
+    undefined,
+  );
+  // the flash at 35 s is after buy time: not part of the buy
+  assert.deepEqual([r.players[0].money_after_buy, r.players[0].weapons, r.players[0].armor], [1300, ["glock", "ak47"], 100]);
+});

@@ -43,6 +43,8 @@ const PLANT_S = 3.1;
 const MIN_PLANT_HOLD_S = 0.4;
 /** How far past a bombsite callout (game units) a plant can still happen. */
 const SITE_REACH = 250;
+/** Buying is open this long after freeze time ends (CS2's mp_buytime). */
+const BUY_TIME_S = 20;
 /** Defusing takes 10 s, 5 s with a kit; a kit costs $400. */
 const DEFUSE_S = 10;
 const DEFUSE_KIT_S = 5;
@@ -261,7 +263,14 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     .filter(([id]) => !only || id === only)
     .map(([id, p]) => {
       const ts = ticksOf.get(id) ?? [];
-      const live = frameAt(id, start) ?? {};
+      // equipment after the buy: the frame after the player's last purchase in buy time (the 20 s after freeze time count too)
+      let bought = start;
+      for (const t of ts) {
+        if (t <= start || t > start + BUY_TIME_S * rate) continue;
+        const prev = frameAt(id, t - 1);
+        if (prev && (p.frames[t].currentMoney ?? 0) < (prev.currentMoney ?? 0)) bought = t;
+      }
+      const live = frameAt(id, bought) ?? {};
       const last = p.frames[ts[ts.length - 1]] ?? {};
       const path: { from_s: number; to_s: number; place: string; views: Record<string, number> }[] = [];
       if (hulls) {
