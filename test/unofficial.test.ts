@@ -292,7 +292,10 @@ describe("unofficial, with login", () => {
     assert.equal(ak.computed.avg_deviation, 0.6667);
     assert.equal(ak.computed.relative_deviation, 0.2857);
     assert.deepEqual(ak.computed.worst_bullet, { bullet: 2, deviation: 1 });
-    assert.match(await callError(await connect("login"), "get_spray_control", { weapon: "awp" }), /AK-47, M4A4/);
+    assert.deepEqual(data.weapons_without_data, ["AUG"]);
+    assert.match(await callError(await connect("login"), "get_spray_control", { weapon: "awp" }), /Spray data now: AK-47, M4A4, AUG \(Scoped\)\. Leetify charts sprays for: AK-47, M4A4, AUG, AUG \(Scoped\)/);
+    const scoped = await call(await connect("login"), "get_spray_control", { weapon: "AUG Scoped" });
+    assert.deepEqual(scoped.weapons.map((w: { weapon: string }) => w.weapon), ["AUG (Scoped)"]);
   });
 
   test("get_period_comparison: averages per period, change, custom dates", async () => {

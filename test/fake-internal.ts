@@ -213,9 +213,16 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       return send(200, {
         currentPeriodGames: [g(60, 500), g(50, 600)],
         previousPeriodGames: [g(40, 700)],
+        weaponsForSprays: [
+          { weapon: "weapon_ak47", weaponLabel: "AK-47", isScoping: false, isSilencerOn: false },
+          { weapon: "weapon_m4a1", weaponLabel: "M4A4", isScoping: false, isSilencerOn: false },
+          { weapon: "weapon_aug", weaponLabel: "AUG", isScoping: false, isSilencerOn: false },
+          { weapon: "weapon_aug", weaponLabel: "AUG (Scoped)", isScoping: true, isSilencerOn: false },
+        ],
         playerSprays: [
           { weapon: "weapon_ak47", weaponLabel: "AK-47", coords: [{ weaponX: 0, weaponY: 0, playerX: 0, playerY: 0 }, { weaponX: 0, weaponY: -3, playerX: 0, playerY: -2 }, { weaponX: 4, weaponY: 0, playerX: 4, playerY: -1 }] },
           { weapon: "weapon_m4a1", weaponLabel: "M4A4", coords: [] },
+          { weapon: "weapon_aug", weaponLabel: "AUG (Scoped)", isScoping: true, coords: [] },
         ],
       });
     }

@@ -808,11 +808,11 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     "login",
     {
       title: "Get spray control",
-      summary: "How well the player controls the recoil of their main sprayable weapons (AK-47, M4A4, M4A1-S, Galil AR, FAMAS, P90, MP9, MP7, MAC-10, Negev, as far as Leetify has data): Leetify's ideal spray path per bullet next to the player's actual one, and how far they are apart.",
+      summary: "How well the player controls the recoil of every sprayable weapon Leetify charts (AK-47, AUG and AUG scoped, M4A4, M4A1-S with and without silencer, SG 553 and scoped, Galil AR, FAMAS, UMP-45, P90, MP9, MP7, MP5-SD, MAC-10, PP-Bizon, M249, Negev), for those the player sprayed enough in the period: Leetify's ideal spray path per bullet next to the player's actual one, and how far they are apart.",
       details:
-        'Per bullet, "weapon" is the ideal path (perfect recoil compensation) and "player" the player\'s average path, in the units of Leetify\'s spray chart; "deviation" is the distance between them. The closer the deviation is to 0, the better the spray follows the ideal path. "computed" (by this server) has the average deviation per phase of the spray (bullets 1-10, 11-20, 21-30) and relative_deviation, the total deviation divided by the total distance of the ideal path from the first bullet: as a rough guide, below 0.10 (10%) the spray stays close to the ideal path, above that it noticeably drifts away. Use the phases to say where it goes wrong (e.g. fine for the first bullets, pulling too far down or sideways later: compare playerX/playerY with weaponX/weaponY). Default period: Leetify\'s current period, as in the app.',
+        'Per bullet, "weapon" is the ideal path (perfect recoil compensation) and "player" the player\'s average path, in the units of Leetify\'s spray chart; "deviation" is the distance between them. The closer the deviation is to 0, the better the spray follows the ideal path. "computed" (by this server) has the average deviation per phase of the spray (bullets 1-10, 11-20, 21-30) and relative_deviation, the total deviation divided by the total distance of the ideal path from the first bullet: as a rough guide, below 0.10 (10%) the spray stays close to the ideal path, above that it noticeably drifts away. Use the phases to say where it goes wrong (e.g. fine for the first bullets, pulling too far down or sideways later: compare playerX/playerY with weaponX/weaponY). Leetify computes the spray paths over its own window of recent matches: in tests they stayed the same whatever from/to was set to, so read them as the player\'s current spray, not as a value for the chosen period ("matches_in_period" only counts the matches of the period).',
       inputSchema: {
-        weapon: z.string().optional().describe('Only this weapon, e.g. "AK-47", "M4A4", "M4A1-S", "Galil AR", "MP9".'),
+        weapon: z.string().optional().describe('Only this weapon, e.g. "AK-47", "M4A1-S", "AUG (Scoped)", "M4A1-S (No silencer)", "MP9". "weapons_without_data" lists the charted weapons without data in the period.'),
         from: dateArg("Only matches from this date on"),
         to: dateArg("Only matches up to this date"),
         data_sources: many('Only these platforms, e.g. ["matchmaking"], ["faceit"].'),
@@ -820,11 +820,22 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     },
     async ({ weapon, from, to, data_sources }) => {
       const data = await internal!.aimByPeriods(periodFilter({ current_from: from, current_to: to, data_sources }));
-      const want = weapon?.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const sprays = (data.playerSprays ?? []).filter((sp: Json) => !want || String(sp.weaponLabel).toLowerCase().replace(/[^a-z0-9]/g, "") === want || String(sp.weapon).toLowerCase().includes(want));
-      if (!sprays.length) throw new LeetifyError(`No spray data${weapon ? ` for ${weapon}` : ""} in this period. Leetify has it for: ${(data.playerSprays ?? []).map((sp: Json) => sp.weaponLabel).join(", ") || "no weapon"}.`);
+      const norm = (x: unknown) => String(x ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const want = weapon ? norm(weapon) : "";
+      const all: Json[] = data.playerSprays ?? [];
+      // An exact label first ("AUG" is not "AUG (Scoped)"), then the weapon name.
+      const exact = all.filter((sp) => norm(sp.weaponLabel) === want);
+      const sprays = !want ? all : exact.length ? exact : all.filter((sp) => norm(sp.weapon).includes(want));
+      const withData = new Set(all.map((sp) => sp.weaponLabel));
+      const noData = (data.weaponsForSprays ?? []).map((w: Json) => w.weaponLabel).filter((l: string) => !withData.has(l));
+      if (!sprays.length) {
+        throw new LeetifyError(
+          `No spray data${weapon ? ` for ${weapon}` : ""} in this period. Spray data now: ${[...withData].join(", ") || "no weapon"}. Leetify charts sprays for: ${(data.weaponsForSprays ?? []).map((w: Json) => w.weaponLabel).join(", ")}; a weapon only gets data once the player sprayed it enough.`,
+        );
+      }
       return {
         matches_in_period: data.currentPeriodGames?.length ?? null,
+        weapons_without_data: noData,
         weapons: sprays.map((sp: Json) => {
           const path = (sp.coords ?? []).map((c: Json, i: number) => ({
             bullet: i + 1,
