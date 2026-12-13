@@ -177,7 +177,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   const boom = bombTicks.find((t) => bomb.frames[t].hasExploded);
 
   // Grenades with their flight (thrower, where it started), matched once: the fire damage below needs the molotov's thrower.
-  const thrown = projectiles(data, frameAt, Object.keys(players));
+  // a dead player's last frame stays where they fell: they throw nothing after
+  const thrown = projectiles(data, frameAt, Object.keys(players), (id, t) => !data.deadPlayerPositions?.[id] || t <= lastTick(id) + 1);
   const nades = Object.entries(GRENADES).flatMap(([key, type]) =>
     Object.values<Json>(data[key] ?? {}).flatMap((raw) => {
       const g = raw.position ? raw : fireArea(raw);
@@ -580,8 +581,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       const tick = ts[i];
       const buying = tick <= start + BUY_TIME_S * rate;
       // armor sold back
-      if (buying && spent < 0 && before.hasHelmet && !now.hasHelmet) lost.push("helmet");
-      if (buying && spent < 0 && (now.armor ?? 0) < (before.armor ?? 0) && !(before.hasHelmet && !now.hasHelmet && now.armor)) lost.push("kevlar");
+      if (buying && spent < 0 && now.health === before.health && before.hasHelmet && !now.hasHelmet) lost.push("helmet");
+      if (buying && spent < 0 && now.health === before.health && (now.armor ?? 0) < (before.armor ?? 0) && !(before.hasHelmet && !now.hasHelmet && now.armor)) lost.push("kevlar");
       // money spent on nothing that stayed: a weapon bought and dropped at once (for a teammate)
       if (buying && spent > 0 && !gained.length && !lost.length) spends.push({ tick, id, money: now.currentMoney, team: now.teamNumber });
       if (!gained.length && !lost.length) continue;
@@ -618,7 +619,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     if (c.kind === "picked up") {
       for (const w of c.items) {
         const src = loose
-          .filter((l) => !l.taken && l.w === w && l.tick <= c.tick && !(l.from === c.id && l.tick === c.tick))
+          .filter((l) => !l.taken && l.w === w && l.tick <= c.tick && !(l.from === c.id && l.tick === c.tick) && (l.died || frameAt(l.from, l.tick)?.teamNumber === frameAt(c.id, c.tick)?.teamNumber))
           .sort((a, b) => dist(a.at, at0) - dist(b.at, at0))[0];
         // a weapon a teammate bought and dropped for them in the same moment
         const giver = src ? undefined : spends.find((x) => !x.used && x.id !== c.id && x.team === frameAt(c.id, c.tick)?.teamNumber && x.tick <= c.tick && c.tick - x.tick <= 2 * rate);
@@ -769,7 +770,7 @@ const GRENADE_NAMES: Record<string, string> = {
 };
 
 /** Every grenade flight of the round, with the teammate standing nearest to where it started (its thrower). */
-function projectiles(data: Json, frameAt: (id: string, tick: number) => Json | undefined, ids: string[]): Thrown[] {
+function projectiles(data: Json, frameAt: (id: string, tick: number) => Json | undefined, ids: string[], alive: (id: string, tick: number) => boolean): Thrown[] {
   return Object.values<Json>(data.grenadeProjectilePositions ?? {}).flatMap((g) => {
     const ticks = Object.keys(g.frames ?? {}).map(num).sort((a, b) => a - b);
     if (!ticks.length) return [];
@@ -778,7 +779,7 @@ function projectiles(data: Json, frameAt: (id: string, tick: number) => Json | u
     let best = Infinity;
     for (const id of ids) {
       const f = frameAt(id, ticks[0]);
-      if (!f || f.teamNumber !== g.teamNumber) continue;
+      if (!f || f.teamNumber !== g.teamNumber || !alive(id, ticks[0])) continue;
       const d = Math.hypot(f.position[0] - start[0], f.position[1] - start[1]);
       if (d < best) [best, thrower] = [d, id];
     }

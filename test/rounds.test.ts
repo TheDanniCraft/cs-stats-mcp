@@ -185,6 +185,29 @@ test("bomb picked up: the player holding it after, even when their hasC4 came on
   ]);
 });
 
+test("no pickups across teams from a living player, no armor sold back when hit", () => {
+  const r: any = recapRound(
+    {
+      meta: { mapName: "de_test", mapScale: 1, fromTick: 0, toTick: 1000, tickRate: 64, roundFreezeEndTick: 640 },
+      playerPositions: {
+        // in freeze time a T's MP7 goes away while a CT's shows up: the replay's inventories, not a pickup
+        t: { name: "T", frames: { 0: fr(2, 0, { weapons: ["weapon_glock", "weapon_mp7"], currentMoney: 1000 }), 100: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 1000 }), 900: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 1000 }) } },
+        ct: { name: "CT", frames: { 0: fr(3, 900, { weapons: ["weapon_hkp2000"], currentMoney: 1000, armor: 100 }), 100: fr(3, 900, { weapons: ["weapon_hkp2000", "weapon_mp7"], currentMoney: 1000, armor: 100 }),
+          // hit and paid for a kill in the same frame, in buy time: armor down, money up, but nothing sold
+          700: fr(3, 900, { weapons: ["weapon_hkp2000", "weapon_mp7"], currentMoney: 1000, armor: 100 }), 702: fr(3, 900, { weapons: ["weapon_hkp2000", "weapon_mp7"], currentMoney: 1600, armor: 80, health: 60 }), 900: fr(3, 900, { weapons: ["weapon_hkp2000", "weapon_mp7"], currentMoney: 1600, armor: 80, health: 60 }) } },
+      },
+      playerDeathEvents: {},
+      shots: { frames: {} },
+    },
+    undefined,
+  );
+  const ev = r.events.filter((e: any) => /sold|weapon/.test(e.event)).map((e: any) => [e.event, e.by, e.items ?? e.weapon, e.from ?? null]);
+  assert.deepEqual(ev, [
+    ["weapon dropped", "T", ["mp7"], null],
+    ["weapon picked up", "CT", "mp7", null],
+  ]);
+});
+
 test("the lineup shows what a player bought after freeze time", () => {
   const r: any = recapRound(
     {
