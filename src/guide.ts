@@ -17,11 +17,27 @@ export const ROUND_GUIDE = `How to read a round recap:
 
 /**
  * How rounds usually go, measured with get_round_recap's logic over about 2,400 Premier rounds from 0 to 30k+ rating
- * (December 2026). Knowledge for reading a round, not a verdict on one: the server never judges a round.
+ * (December 2026; 0-10k 21 matches, 10-20k 61, 20-30k 20, 30k+ 10). Knowledge for reading a round, not a verdict on
+ * one: the server never judges a round.
  */
-export const ROUND_KNOWLEDGE = `How rounds usually go (measured over about 2,400 Premier rounds from 0 to 30k+ rating, December 2026). Background for reading a round; judging it is yours, with what the round's data shows.
-- Pistol rounds are split within a side: some players buy kevlar, others grenades (after kevlar, $150 is left: no smoke, flash or molotov). The higher the rating, the clearer the roles: at 25k+ the kevlar players take the first fights (about a quarter of them are in their side's first kill or death) and the grenade buyers almost never are (3% at 30k+); they throw for the others (about 80% of bought grenades get thrown at every rating). Below 25k the roles are mixed (grenade buyers are in the first fight about as often as kevlar players), and at 0-5k more players buy grenades than kevlar. So a player without kevlar in a pistol round is usually part of that split; what tells more is whether their grenades were used and what for.
-- Dying with grenades: in the first fight of a side (dying 3 s or less after their side's first contact) 75-83% of the dead still hold a grenade, at every rating: there was no chance to throw. Later in the round it is about 60%. A death with grenades in hand says little by itself; look at how much time the player had and what was happening (standing on a site during an execute vs picked off at the first corner).
-- Executes: in full-buy T rounds with a plant, the Ts alive at the plant who had grenades but threw none before it are 5-10% at 15k+ and 13-18% below. Smokes are often kept for after the plant: 24-34% of bought smokes are still unthrown at the plant, at every rating.
-- After the plant, Ts who die still hold grenades less often at higher ratings (28-31% at 25k+, 39-48% below).`;
-
+export const ROUND_KNOWLEDGE = `How rounds usually go, measured over about 2,400 Premier rounds from 0 to 30k+ rating (December 2026). Background for reading a round, so that you can tell the everyday from the unusual; judging it is yours, with what the round's data shows. Where a value differs by rating it is given per range; the 30k+ values come from fewer matches.
+Buys
+- Pistol rounds are split within a side: some players buy kevlar, others grenades (after kevlar, $150 is left: no smoke, flash or molotov). At 25k+ the roles are clear: the kevlar players take the first fights (about a quarter of them are in their side's first kill or death), the grenade buyers almost never (3% at 30k+) and throw for the others (about 80% of bought grenades get thrown at every rating). Below 25k the roles are mixed, and at 0-5k more players buy grenades than kevlar. A player without kevlar in a pistol round is usually part of that split; what tells more is whether their grenades were used and what for.
+- The round after the pistol round: the pistol winner wins it 80-88% of the time at every rating. The loser forces more often at low ratings (0-10k: 24 force, 17 eco of 41) and saves more often at high ones (30k+: 12 eco, 6 force of 19).
+- An eco side wins 16-18% of its rounds below 20k; against a full buy 23-27% below 20k, but 8-9% at 20k+. On an eco at 30k+, 22% of the players survive the round (saving), below 20k 6-9%. Only 15-21% of eco players buy kevlar.
+- Force against full buy wins 34-39%, full against full 50%. About half of the full-buy sides have an AWP.
+- Dropping weapons for teammates is normal: 0.9 per round below 20k, 1.2-1.3 at 20k+ (mostly AK, AWP and pistols; at 20k+ grenades too).
+Fights and numbers
+- How often a side that reached a state wins the round, the same at every rating: 5v4 66-71%, 4v3 67-73%, 3v2 73-78%, 2v1 80-87%, 1v1 50%, 1v2 13-20%, 1v3 2-5%, 4v5 29-34%, 4v2 and 5v3 83-92%. Losing a 1v2 or 1v3 is the normal outcome; losing a 4v2 or 5v3 is rare.
+- The T side gets the first kill in 41-48% of rounds. 11-14% of first kills are made with an AWP.
+- Only 16-19% of deaths are traded (the killer dies within 5 s), half of the trades within about 2 s. An untraded death is the normal case.
+- Team kills: about 3 per 100 rounds below 20k, 1.5-2 at 20k+. Team damage is 2-3% of all damage events.
+Grenades
+- Flashes, at every rating: about 40% blind an enemy for 1.5 s or more, about a third also blind a teammate for 1 s or more, a fifth blind nobody. A team flash or a flash that blinds nobody is everyday.
+- An HE does 6-8 damage to enemies on average, a molotov 4-5: grenades mostly deny space or soften, kills by them are rare (about 2 per 100 rounds).
+- Dying with grenades: in the first fight of a side (3 s or less after their side's first contact) 75-83% of the dead still hold a grenade, at every rating; later in the round about 60%. A death with grenades says little by itself; look at how much time the player had and what was happening (standing on a site during an execute vs picked off at the first corner).
+- Executes: in full-buy T rounds with a plant, the Ts alive at the plant who had grenades but threw none before it are 5-10% at 15k+ and 13-18% below. Smokes are often kept for after the plant: 24-34% of bought smokes are still unthrown at the plant, at every rating. Ts who die after the plant still hold grenades less often at 25k+ (28-31%) than below (39-48%).
+The bomb
+- About half of all rounds have a plant, typically 35-65 s into the round (median about 48 s). Plants before 30 s: 16% of plants at 0-10k, 6% at 30k+. Interrupted plant attempts: 7 per 100 rounds at 0-10k, 2 at 30k+.
+- After the plant, Ts win by players alive at the plant (T v CT): 2v1 84-94%, 2v2 about 60%, 1v1 about 50%, 1v2 under 25%, 3v2 71-89%, 4v3 76-100%.
+- About a third of defuse attempts are let go (taps to bait or check, or given up), at every rating. When the bomb explodes, 0.5-0.7 CTs per round are still alive (saving instead of a hopeless retake).`;
