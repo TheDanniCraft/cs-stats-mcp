@@ -18,15 +18,17 @@ export const ROUND_GUIDE = `How to read a round recap:
 export const PATTERNS_SAMPLE = "897 rounds of 41 Premier matchmaking matches (Leetify 2D replays, December 2026, lobbies around 12,000-14,000 Premier rating)";
 
 /**
- * Example patterns measured with get_round_recap's own logic across many rounds, both teams: what usually happens,
- * to compare a match against. Deliberately no rules: the assistant draws its own conclusions from the round's data.
+ * What is normal in these lobbies, measured with get_round_recap's own logic across many rounds (both teams), so an
+ * assistant can place a round's data without having watched thousands of rounds: context, not rules or advice.
  */
-export const ROUND_PATTERNS = `Example patterns from ${PATTERNS_SAMPLE}, both teams counted. They are averages to compare a match against, not rules: a round can go against them for good reasons, and several measure what goes along with winning, not what causes it. Draw your own conclusions from the round's data.
-- The first kill: the side that gets it wins 69% of rounds. When the first death is traded, that side still wins 43%; untraded, 27%. Only 16% of all deaths are traded.
-- Buys (by the lineups: full = 4+ rifles and 4+ armor; eco = at most 1 primary weapon and 2 armor; force = in between): full against force wins 61%, full against eco 81%, force against eco 89%; equal buys about 50%. An eco still wins about 1 round in 7.
-- After the plant the Ts win 79%. By players alive at the plant (Ts minus CTs): -1 34%, even 64%, +1 87%, +2 97%. A retake is mostly decided by numbers: teams with a defuse kit won 20% of retakes, without 22%; a missing kit decided 3 of 897 rounds. Many defuses are let go (76 of 203 attempts): taps to bait or check, or the CT gave up.
-- Grenades: 47% of deaths happen with a bought grenade not thrown (most often a flashbang, then smoke and HE). In full buys, sides that threw 70% or more of their grenades won 69%, the others 52% (partly because sides that live longer throw more). Full against full, Ts with 0-2 grenades before the plant won 31%, 3-5 44%, 6 or more 58%.
-- Flashes: of 2,922 flashes, 37% blinded an enemy for 1.5 s or more, 15% only teammates, 21% nobody. An enemy blinded 1.5 s or more dies within 3 s in 8% of cases (any player in any 3 s: about 5%), and gets a kill themselves in 6%: most flashes that blind an enemy lead to no kill either way.
-- The AWP: in full against full, a side with an AWP against one without won 55%.
-- The first death happens in the same few places per map and side (e.g. on Anubis CTs in Middle and on Bridge, Ts on Bridge and in Canal; Mirage Ts at Top of Mid; Nuke both sides Outside): a first death in such a place is the usual fight of that map, several in a row there are worth a look.
-- 6% of kills go through a smoke.`;
+export const ROUND_CONTEXT = `What is normal, from ${PATTERNS_SAMPLE}, both teams. Use it to place what a round shows (is this unusual or what happens all the time?) before calling something a mistake; it is context, not rules or advice. Values are typical ranges (middle half of the rounds) and can differ at other ranks.
+- Pistol rounds: buys vary a lot and are split within a side. Per side: 0-2 kevlar in about two thirds of the pistol rounds (none in 1 of 6), 2-5 grenades, 0-1 better pistols. A player without kevlar, or with only a grenade, is common and part of the side's split.
+- Buys per side (by the lineups: full = 4+ rifles and 4+ armor, eco = at most 1 primary and 2 armor, force = in between): full 48% of all side-rounds, force 38%, eco 5%, pistol 9%. Money at the start of the round, whole side: eco about $11,000-15,500, force $17,000-23,000, full $22,000-33,000. Ecos are rare in these lobbies: sides force often. 14% of eco players still buy kevlar.
+- Grenades per side and round, bought / thrown: full 12-18 / 6-11, force 6-13 / 3-8, eco 1-3 / 1-3, pistol 2-5 / 2-5. 47% of all deaths happen with a bought grenade still unthrown (mostly a flash): one such death is ordinary.
+- Flashes: 37% blind an enemy for 1.5 s or more, 21% nobody, and 32% also blind a teammate for 1 s or more. A team flash or a flash that blinds nobody happens all the time; an enemy blinded 1.5 s or more dies within 3 s in only 8% of cases.
+- Buying and dropping: 6% of purchases happen after freeze time (still in buy time); weapons dropped for a teammate in freeze time: about 0.8 per round.
+- Timing: the first kill comes at 12-20 s (median 15 s). 55% of rounds have a plant, at 35-65 s (median 49 s). Sides that lose rarely save: 0.1 players per round of the losing side survive.
+- Duels and trades: the side with the first kill wins 69% of rounds. Only 16% of deaths are traded: an untraded death is the normal case. 41% of kills are headshots; 6% go through a smoke.
+- The bomb: after a plant the Ts win 79%; by players alive at the plant (Ts minus CTs): -1 34%, even 64%, +1 87%, +2 97%. Defuses: 76 of 203 attempts are let go (taps to bait or check, or given up); a missing kit decided 3 of 897 rounds, so a lost retake is nearly always about numbers, not the kit.
+- Buys against buys: full against force wins 61%, full against eco 81%, force against eco 89%: an eco or force that loses is the expected outcome, not a sign of bad play.
+- First deaths happen in the same few places per map and side (on Anubis CTs in Middle and on Bridge, Ts on Bridge and in Canal; Mirage Ts at Top of Mid; Nuke both sides Outside): these are the map's usual fights.`;
