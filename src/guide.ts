@@ -1,7 +1,6 @@
 /**
- * How to read a round: CS2 terms and the rules an assistant needs to tell the story of a round from get_round_recap
- * without reading intentions into gaps. Sent with every round recap (MCP hosts that aggregate servers often drop the
- * server instructions) and once in the server instructions.
+ * How to read a round: CS2 terms and what the recap's fields mean, so an assistant can tell and judge a round from
+ * get_round_recap itself. Served once by get_analysis_guide (the recap points to it), not with every recap.
  */
 export const ROUND_GUIDE = `How to read a round recap:
 - Times: "t" is seconds since freeze time ended (negative = during freeze time). A round lasts 1:55 until the plant; the bomb then explodes after about 40 s ("explodes_in_s"). Events after the round was decided (exit kills, saving) still appear.
@@ -11,6 +10,12 @@ export const ROUND_GUIDE = `How to read a round recap:
 - Equipment: "bought" (also after freeze time), "sold back", "weapon dropped" (with "picked_up_by" when someone took it, e.g. a drop for a teammate), "weapon picked up" ("from" whose it was, "from_dead_player", "swapped_for" what they threw away for it; also the bomb-less kit from a dead CT). Thrown grenades are grenade events, not drops. The lineup shows what each player had after their last purchase (buying stays open 20 s after freeze time).
 - Damage: players have 100 HP. "damage" events are hits that didn't kill; the killing blow is the kill. weapon "fire" (molotov/incendiary), "HE grenade", "<grenade> impact" (a grenade hitting a player directly does a few HP), "bomb", "fall"; "by" null = not known. "team_damage" = from a teammate. "died" events are deaths without an enemy killer (bomb, fall, own grenade, world/suicide/disconnect).
 - Grenades: "thrown_from" is where the thrower stood, "aimed_toward" the places along their view when it left the hand (nearer first), "went_off_at" (flash, HE) where the fuse ended, often in the air, "landed_at" (smoke, molotov, decoy) where it came down; "between A and B" means a spot on the border of two callouts. "bounced" = it came back off a wall, so it can pop far from where it was aimed (even next to the thrower). "blinded" lists everyone a flash blinded and for how many seconds; teammates in it = a team flash; about 2 s or more is a useful flash on an enemy.
-- Economy: "money_at_start" is what a player had when the round started, before buying; "money_after_buy" what was left after their last purchase; "economy" adds them up per side. "round_type": "pistol round" = the first round of a half, everyone starts with $800. Judge a buy and how someone played against the money they had and what the team did: eco = saving (pistol, little or no armor) when the money isn't enough for a buy, so playing for a pick, staying alive and not dying for nothing is the usual plan, not pushing; force buy = spending what is there after a loss; full buy = rifle, armor and grenades. In a pistol round, kevlar ($650) or utility is a choice, not an eco: a team usually splits it (some kevlar, some smokes, flashes or a molotov to take or hold a site), so judge one player's buy against the whole side's buy ("economy", the lineup) and the round, and don't call kevlar or utility wrong by itself.
+- Economy: "money_at_start" is what a player had when the round started, before buying; "money_after_buy" what was left after their last purchase; "economy" adds them up per side. "round_type": "pistol round" = the first round of a half, everyone starts with $800. Eco = saving (pistol, little or no armor) because the money isn't enough for a buy; force buy = spending what is there after a loss; full buy = rifle, armor and grenades. Read a buy and how someone played against the money they had and what the rest of the side bought.
 - Places are CS2 callouts; near a border one can be off. "watching"/"toward" follow the view direction in 2D and ignore smaller walls, so they show the direction, not that the player could see someone.
 - Tell what the data shows and say where it has gaps; don't fill them with guessed intentions. When the player remembers a round differently, their memory of intentions wins; check the facts (positions, times, damage) against it.`;
+
+/** Where the patterns come from (filled in from the measured sample). */
+export const PATTERNS_SAMPLE = "matchmaking rounds";
+
+/** Example patterns measured across many rounds: averages to compare against, not rules. */
+export const ROUND_PATTERNS = `Example patterns (work in progress; averages to compare a match against, not rules).`;
