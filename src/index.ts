@@ -17,6 +17,7 @@ import { LeetifyClient } from "./leetify.js";
 import { InternalClient } from "./internal.js";
 import { registerTools } from "./tools.js";
 import { UNITS_GUIDE } from "./units.js";
+import { ROUND_GUIDE } from "./guide.js";
 
 const VERSION: string = createRequire(import.meta.url)("../package.json").version;
 
@@ -40,7 +41,7 @@ function unofficialNote(config: Config): string {
   const login = config.sessionToken
     ? " The login tools (get_filtered_stats, get_round_situations, get_map_overview, get_map_details, get_position_stats, get_pro_flashes, get_flash_stats, get_stat_details, get_match_kill_timeline, get_match_journal, get_spray_control, get_period_comparison, get_weapon_stats, get_head_to_head, get_match_vs_average, get_achievements, get_duel_trends, get_gear, get_match_replay, get_club, get_focus_areas, search_players, get_account_match_history, get_sessions) read the configured player's own Leetify account."
     : " The login tools (filtered stats, spray control, period comparison, weapons, map details, kills per callout, pro flash lineups, flashes, per-weapon aim stats, kill timelines, post-match journal, club, focus areas, sessions, player search…) are off: they need a personal instance with LEETIFY_STEAM64_ID and LEETIFY_SESSION_TOKEN.";
-  return `Unofficial tools are on: they use Leetify's undocumented internal API and may break when Leetify changes it; if one fails, fall back to the official tools.${login}`;
+  return `Unofficial tools are on: they use Leetify's undocumented internal API and may break when Leetify changes it; if one fails, fall back to the official tools.${login}\n${ROUND_GUIDE}`;
 }
 
 /** @param clientKey the Leetify key the client sent when opening its session; it takes precedence over the server's. */

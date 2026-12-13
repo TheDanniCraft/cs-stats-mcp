@@ -48,6 +48,26 @@ export function placeName(hulls: Hull[], p: Point | undefined): string | null {
   return best ? pretty(best.name) : null;
 }
 
+/**
+ * Where a grenade went off, named by the ground under it: grenades pop in the air, above the volume's height, so the volumes below
+ * it count too. Off every volume (a gap between two callouts), the two nearest: "between Ruins and T Spawn".
+ */
+export function spotName(hulls: Hull[], p: Point | undefined): string | null {
+  if (!p || ![p.x, p.y, p.z].every(Number.isFinite)) return null;
+  const near = new Map<string, number>();
+  for (let dz = 0; dz <= 400; dz += 16) {
+    const q = { x: p.x, y: p.y, z: p.z - dz };
+    for (const h of hulls) {
+      const off = outside(h, q);
+      if (off <= 1e-4) return pretty(h.name);
+      if (off <= NEAR) near.set(h.name, Math.min(near.get(h.name) ?? Infinity, off));
+    }
+  }
+  const [a, b] = [...near].sort((x, y) => x[1] - y[1]);
+  if (!a) return null;
+  return b && b[1] <= Math.max(2 * a[1], 32) ? `between ${pretty(a[0])} and ${pretty(b[0])}` : pretty(a[0]);
+}
+
 /** "TopofMid" → "Top of Mid", "CTSpawn" → "CT Spawn", "BombsiteA" → "Bombsite A". */
 export function pretty(name: string): string {
   return name

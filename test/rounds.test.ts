@@ -42,3 +42,47 @@ test("damage from a fire goes to the molotov's thrower; the bomb drops when its 
   const ct1 = r.players.find((p: any) => p.steam64Id === "ct1");
   assert.deepEqual([t1.damage_taken, ct1.damage_dealt], [60, 60]);
 });
+
+// CT ct1 kills T t1 at 2 s, T t2 trades him 3 s later; ct2 (no kit, $3000 left) starts defusing with 8 s on the bomb and it explodes.
+const fr = (team: number, x: number, o: Record<string, unknown> = {}) => ({ teamNumber: team, position: P(x), health: 100, weapon: "weapon_ak47", ...o });
+const timeline = (from: number, to: number, f: (t: number) => Record<string, unknown>) => Object.fromEntries(Array.from({ length: to - from + 1 }, (_, i) => [from + i, f(from + i)]));
+const retake = {
+  meta: { mapName: "de_test", mapScale: 1, fromTick: 0, toTick: 2000, tickRate: 64, roundFreezeEndTick: 0 },
+  playerPositions: {
+    t1: { name: "T One", frames: { 0: fr(2, 0), 64: fr(2, 0) } },
+    t2: { name: "T Two", frames: { 0: fr(2, 10), 200: fr(2, 10) } },
+    ct1: { name: "CT One", frames: { 0: fr(3, 300), 160: fr(3, 300) } },
+    ct2: {
+      name: "CT Two",
+      frames: {
+        0: fr(3, 600, { currentMoney: 3000 }),
+        ...timeline(1000, 1340, (t) => fr(3, 600, { currentMoney: 3000, isDefusing: t >= 1100, blindStartTick: 1010, blindEndTick: 1074 })),
+      },
+    },
+  },
+  deadPlayerPositions: { t1: { frames: { 64: { position: P(0) } } }, ct1: { frames: { 160: { position: P(300) } } } },
+  playerDeathEvents: {
+    a: { attackerSteam64Id: "ct1", attackerName: "CT One", attackerTeamNumber: 3, victimSteam64Id: "t1", victimName: "T One", victimTeamNumber: 2, startTick: 64, weapon: "weapon_ak47" },
+    b: { attackerSteam64Id: "t2", attackerName: "T Two", attackerTeamNumber: 2, victimSteam64Id: "ct1", victimName: "CT One", victimTeamNumber: 3, startTick: 160, weapon: "weapon_ak47" },
+  },
+  shots: { frames: {} },
+  detonatedFlashbangsPositions: { 1: { startTick: 1010, position: P(600), teamNumber: 2 } },
+  plantedBombPosition: {
+    position: P(600),
+    frames: { 60: { isPlanted: true, secondsToDetonationLeft: 40 }, 1100: { isPlanted: true, secondsToDetonationLeft: 7.5, isBeingDefused: true }, 1340: { isPlanted: true, hasExploded: true, secondsToDetonationLeft: 0 } },
+  },
+};
+
+test("trades, a defuse a kit would have won, who a flash blinded", () => {
+  const r: any = recapRound(retake, { fromTick: 0, toTick: 4000, winReason: 1 });
+  const kills = r.events.filter((e: any) => e.event === "kill");
+  assert.deepEqual([kills[0].traded_by, kills[0].traded_after_s], ["T Two", 3]);
+  assert.deepEqual([kills[1].trade_for, kills[1].trade_after_s], ["T One", 3]);
+  const d = r.events.find((e: any) => e.event === "defuse");
+  assert.deepEqual(
+    [d.by, d.with_kit, d.needs_s, d.bomb_left_s, d.in_time, d.outcome, d.kit_would_have_made_it, d.short_by_s, d.could_have_bought_kit],
+    ["CT Two", false, 10, 7.5, false, "bomb exploded", true, 2.5, true],
+  );
+  const flash = r.events.find((e: any) => e.event === "flashbang");
+  assert.deepEqual(flash.blinded, [{ player: "CT Two", side: "CT", s: 2 }]);
+});

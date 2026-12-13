@@ -3,7 +3,7 @@
  * where they were looking (as CS2 callouts), their shooting, the kills, the grenades with their
  * thrower, and the bomb.
  */
-import { type Hull, placeName } from "./callouts.js";
+import { type Hull, placeName, spotName } from "./callouts.js";
 import type { Json } from "./internal.js";
 import type { NavMesh } from "./navmesh.js";
 import type { RadarData } from "./radar.js";
@@ -36,6 +36,16 @@ type Pos = [number, number, number];
 const FIRE_REACH = 100;
 const HE_REACH = 400;
 const SHOT_REACH = 48;
+/** A kill within this many seconds of the enemy killing a teammate trades that teammate (Leetify's window). */
+const TRADE_S = 5;
+/** Defusing takes 10 s, 5 s with a kit; a kit costs $400. */
+const DEFUSE_S = 10;
+const DEFUSE_KIT_S = 5;
+const KIT_PRICE = 400;
+/** A grenade in flight this close to a player (game units) hit them. */
+const IMPACT_REACH = 40;
+/** A drop this deep (game units) in the second before a hit nobody else dealt is fall damage. */
+const FALL = 200;
 const num = (t: string | number) => Number(t);
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
@@ -87,6 +97,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   const hulls = cal ? opts.hulls! : null;
   const vols = hulls ? volumes(hulls) : [];
   const place = (p: Pos | undefined) => (p && hulls ? placeName(hulls, worldOf(cal!, p)) : null);
+  const spot = (p: Pos | undefined) => (p && hulls ? spotName(hulls, worldOf(cal!, p)) : null);
   /** A view ray that runs this far through the player's own place looks into it (e.g. both players in Connector). */
   const INTO_OWN = 48;
   /** A view ray that stays this far in the player's own place looks along it, not past it. */
@@ -156,6 +167,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   const bomb = data.plantedBombPosition;
   const bombTicks = Object.keys(bomb?.frames ?? {}).map(num).sort((a, b) => a - b);
   const planted = bombTicks.find((t) => bomb.frames[t].isPlanted);
+  const boom = bombTicks.find((t) => bomb.frames[t].hasExploded);
 
   // Grenades with their flight (thrower, where it started), matched once: the fire damage below needs the molotov's thrower.
   const thrown = projectiles(data, frameAt, Object.keys(players));
@@ -170,6 +182,12 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   // stands in, else the enemy whose shot just before went closest past the player, else an enemy HE that went off nearby.
   // Checked against a match demo's hits: 94 % go to the right player.
   const scale = m.mapScale ? 1 / m.mapScale : 1;
+  /** The player fell this far (game units) in the second before, else 0. */
+  const fell = (id: string, tick: number) => {
+    let top = -Infinity;
+    for (let t = tick - rate; t < tick; t += 2) top = Math.max(top, frameAt(id, t)?.position?.[2] ?? -Infinity);
+    return Math.max(0, top - (frameAt(id, tick)?.position?.[2] ?? top));
+  };
   const hits: { tick: number; victim: string; by: string | null; weapon: string | null; damage: number; health: number }[] = [];
   for (const [id, ts] of ticksOf) {
     for (let i = 1; i < ts.length; i++) {
@@ -177,14 +195,24 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       const now = players[id].frames[ts[i]];
       if (!(now.health < before.health)) continue;
       const tick = ts[i];
-      hits.push({ tick, victim: id, ...dealtBy(tick, now.position, now.teamNumber), damage: before.health - now.health, health: now.health });
+      hits.push({ tick, victim: id, ...dealtBy(tick, now.position, now.teamNumber, id), damage: before.health - now.health, health: now.health });
     }
   }
-  function dealtBy(tick: number, v: Pos, team: number): { by: string | null; weapon: string | null } {
-    for (const n of nades) {
-      if (n.type !== "molotov/incendiary" || n.g.teamNumber === team) continue;
+  function dealtBy(tick: number, v: Pos, team: number, id: string): { by: string | null; weapon: string | null } {
+    // the replay marks the bomb exploded about 1.5 s before its damage lands
+    if (boom !== undefined && tick >= boom - 2 && tick <= boom + 3 * rate) return { by: null, weapon: "bomb" };
+    // enemy grenades first, then the team's own (team damage)
+    const byTeam = [...nades.filter((n) => n.g.teamNumber !== team), ...nades.filter((n) => n.g.teamNumber === team)];
+    for (const n of byTeam) {
+      if (n.type !== "molotov/incendiary") continue;
       const fires = n.raw.frames?.[tick]?.fires ?? n.raw.frames?.[tick - 1]?.fires ?? n.raw.frames?.[tick - 2]?.fires;
       if (fires?.some((f: Json) => Math.hypot(f.position[0] - v[0], f.position[1] - v[1]) * scale < FIRE_REACH)) return { by: n.from?.thrower ?? null, weapon: "fire" };
+    }
+    // a grenade flying into the player (a flash or smoke to the head does a little damage)
+    for (const x of thrown) {
+      const p = x.frames[tick] ?? x.frames[tick - 1];
+      if (p && x.thrower !== id && Math.hypot(p[0] - v[0], p[1] - v[1]) * scale < IMPACT_REACH && Math.abs(p[2] - v[2]) < 96)
+        return { by: x.thrower, weapon: `${GRENADE_NAMES[x.kind] ?? "grenade"} impact` };
     }
     let best: { by: string; weapon: string | null; miss: number } | null = null;
     for (const x of shots) {
@@ -197,15 +225,31 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       if (off < 90 && miss < SHOT_REACH && (!best || miss < best.miss)) best = { by: x.by, weapon: frameAt(x.by, x.tick)?.weapon ?? null, miss };
     }
     if (best) return { by: best.by, weapon: best.weapon ? short(best.weapon) : null };
-    for (const n of nades) {
-      if (n.type === "HE grenade" && n.g.teamNumber !== team && Math.abs(n.g.startTick - tick) <= rate / 4 && Math.hypot(n.g.position[0] - v[0], n.g.position[1] - v[1]) * scale < HE_REACH)
+    for (const n of byTeam) {
+      if (n.type === "HE grenade" && tick >= n.g.startTick - 2 && tick <= n.g.startTick + rate / 2 && Math.hypot(n.g.position[0] - v[0], n.g.position[1] - v[1]) * scale < HE_REACH)
         return { by: n.from?.thrower ?? null, weapon: "HE grenade" };
     }
+    if (fell(id, tick) >= FALL) return { by: null, weapon: "fall" };
     return { by: null, weapon: null };
   }
   /** Damage dealt by the killing blow: the victim's health just before. */
   const lethal = (e: Json) => (e.victimSteam64Id ? (players[e.victimSteam64Id]?.frames?.[lastTick(e.victimSteam64Id)]?.health ?? 0) : 0);
   const enemy = (e: { victim: string; by: string | null }) => !!e.by && frameAt(e.by, 0)?.teamNumber !== frameAt(e.victim, 0)?.teamNumber;
+
+  // Trades: killing the enemy who killed a teammate within TRADE_S seconds.
+  const enemyKills = deaths.filter((e) => e.attackerSteam64Id && e.attackerSteam64Id !== e.victimSteam64Id && e.attackerTeamNumber !== e.victimTeamNumber);
+  /** The teammate's death a kill avenged, and whether this death was avenged in turn. */
+  function tradeOf(e: Json): Json {
+    const avenged = enemyKills.filter((d) => d.attackerSteam64Id === e.victimSteam64Id && d.victimTeamNumber === e.attackerTeamNumber && d.startTick <= e.startTick && e.startTick - d.startTick <= TRADE_S * rate).pop();
+    const by = enemyKills.find((d) => d.victimSteam64Id === e.attackerSteam64Id && d.attackerTeamNumber === e.victimTeamNumber && d.startTick >= e.startTick && d.startTick - e.startTick <= TRADE_S * rate);
+    return {
+      ...(avenged ? { trade_for: avenged.victimName ?? name(avenged.victimSteam64Id), trade_after_s: r1((e.startTick - avenged.startTick) / rate) } : {}),
+      ...(by ? { traded_by: by.attackerName ?? name(by.attackerSteam64Id), traded_after_s: r1((by.startTick - e.startTick) / rate) } : {}),
+    };
+  }
+  /** A hit on the enemy who killed one of the attacker's teammates in the last TRADE_S seconds: trying to trade. */
+  const tradeAttempt = (x: { tick: number; victim: string; by: string | null }) =>
+    !!x.by && enemyKills.some((d) => d.attackerSteam64Id === x.victim && d.victimSteam64Id !== x.by && d.victimTeamNumber === frameAt(x.by!, x.tick)?.teamNumber && d.startTick <= x.tick && x.tick - d.startTick <= TRADE_S * rate);
 
   // Players: equipment when the round went live, the path through the map, how it ended.
   const lineup = Object.entries(players)
@@ -253,6 +297,21 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   const events: Json[] = [];
   for (const e of deaths) {
     if (only && e.attackerSteam64Id !== only && e.victimSteam64Id !== only && e.assisterSteam64Id !== only) continue;
+    // no other player killed them: the bomb, a fall, or the world (map damage, suicide, disconnect)
+    if (!e.attackerSteam64Id || e.attackerSteam64Id === e.victimSteam64Id) {
+      const w = e.weapon ? short(e.weapon) : "";
+      const v = e.victimSteam64Id;
+      const cause =
+        w === "planted_c4" || (boom !== undefined && e.startTick >= boom - 2 && e.startTick <= boom + 3 * rate)
+          ? "bomb"
+          : v && fell(v, e.startTick) >= FALL
+            ? "fall"
+            : w === "hegrenade" || w === "inferno" || w === "molotov"
+              ? `own ${w === "hegrenade" ? "HE grenade" : "fire"}`
+              : "world (map damage, suicide or disconnect)";
+      events.push({ t: at(e.startTick), tick: e.startTick, event: "died", victim: e.victimName ?? name(v), victim_side: side(e.victimTeamNumber), victim_place: place(deathPos(v) ?? frameAt(v, e.startTick)?.position), cause });
+      continue;
+    }
     events.push({
       t: at(e.startTick),
       tick: e.startTick,
@@ -265,6 +324,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       victim_place: place(deathPos(e.victimSteam64Id) ?? frameAt(e.victimSteam64Id, e.startTick)?.position),
       weapon: e.weapon ? short(e.weapon) : null,
       headshot: !!e.headshot,
+      ...(e.attackerTeamNumber === e.victimTeamNumber ? { team_kill: true } : {}),
+      ...tradeOf(e),
       ...(e.thruSmoke ? { through_smoke: true } : {}),
       ...(e.penetrated ? { wallbang: true } : {}),
       ...(e.noScope ? { no_scope: true } : {}),
@@ -305,8 +366,25 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     }
   }
 
+  // Who each flash blinded: frames carry the start and end of the player's current blindness, starting on the flash's tick.
+  const blinds: { id: string; start: number; end: number }[] = [];
+  for (const [id, ts] of ticksOf) {
+    let last: number | undefined;
+    for (const t of ts) {
+      const f = players[id].frames[t];
+      if (f.blindStartTick > 0 && f.blindStartTick !== last && f.blindEndTick > f.blindStartTick) blinds.push({ id, start: f.blindStartTick, end: f.blindEndTick });
+      last = f.blindStartTick;
+    }
+  }
   for (const { type, g, from } of nades) {
-    if (only && from?.thrower !== only) continue;
+    const blinded =
+      type === "flashbang"
+        ? blinds
+            .filter((b) => Math.abs(b.start - g.startTick) <= 1)
+            .sort((a, b) => b.end - b.start - (a.end - a.start))
+            .map((b) => ({ player: name(b.id), side: side(frameAt(b.id, b.start)?.teamNumber), s: r1((b.end - b.start) / rate) }))
+        : null;
+    if (only && from?.thrower !== only && !blinded?.some((b) => b.player === name(only))) continue;
     const aim = from?.thrower ? frameAt(from.thrower, from.startTick) : undefined;
     events.push({
       t: at(g.startTick),
@@ -314,10 +392,13 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       event: type,
       side: side(g.teamNumber),
       thrower: from ? name(from.thrower) : null,
-      thrown_from: from ? place(from.start) : null,
-      ...(aim && hulls ? { aimed_toward: watched(aim.position, aim.yaw) } : {}),
+      // where the thrower stood (the flight's first frame is already in the air)
+      thrown_from: from ? spot(aim?.position ?? from.start) : null,
+      ...(aim && hulls ? { aimed_toward: toward(aim.position, aim.yaw) } : {}),
       ...(from?.bounced ? { bounced: true } : {}),
-      landed_at: place(g.position),
+      // flashes and HEs go off where the fuse ends, often in the air; smokes, molotovs and decoys land first
+      [type === "flashbang" || type === "HE grenade" ? "went_off_at" : "landed_at"]: spot(g.position),
+      ...(blinded ? { blinded } : {}),
       ...(g.endTick > g.startTick && type !== "flashbang" && type !== "HE grenade" ? { lasted_s: r1((g.endTick - g.startTick) / rate) } : {}),
     });
   }
@@ -346,6 +427,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       damage: g.reduce((a, x) => a + x.damage, 0),
       health_after: last.health,
       ...(first.by && !enemy(first) ? { team_damage: true } : {}),
+      ...(g.some(tradeAttempt) ? { trade_attempt: true } : {}),
     });
   }
 
@@ -377,13 +459,63 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
 
   if (planted !== undefined) {
     const carrier = Object.keys(players).find((id) => frameAt(id, planted - 1)?.hasC4);
-    events.push({ t: at(planted), tick: planted, event: "bomb planted", by: name(carrier), place: place(bomb.position) });
-    const defuse = bombTicks.find((t) => bomb.frames[t].isBeingDefused);
-    if (defuse !== undefined) {
-      const by = Object.keys(players).find((id) => frameAt(id, defuse)?.isDefusing);
-      events.push({ t: at(defuse), tick: defuse, event: "defuse started", by: name(by), with_kit: by ? !!frameAt(by, defuse)?.hasDefuser : null });
+    // the bomb's own countdown (40 s in competitive), as the replay gives it
+    const timer = bomb.frames[planted].secondsToDetonationLeft;
+    events.push({ t: at(planted), tick: planted, event: "bomb planted", by: name(carrier), place: place(bomb.position), ...(typeof timer === "number" ? { explodes_in_s: r1(timer) } : {}) });
+    /** Seconds left on the bomb at a tick. */
+    const bombLeft = (tick: number) => {
+      const f = bomb.frames[bombTicks.filter((t) => t <= tick).pop() ?? planted];
+      return typeof f?.secondsToDetonationLeft === "number" ? f.secondsToDetonationLeft : typeof timer === "number" ? timer - (tick - planted) / rate : null;
+    };
+    // Every defuse attempt: from the defuser's frames, one per stretch of holding E on the bomb.
+    const defused = roundMeta?.winReason === 7;
+    const attempts: Json[] = [];
+    for (const [id, ts] of ticksOf) {
+      let seg: { s: number; e: number } | null = null;
+      const segs: { s: number; e: number }[] = [];
+      for (const t of ts) {
+        if (!players[id].frames[t].isDefusing) continue;
+        if (seg && t - seg.e <= 2) seg.e = t;
+        else segs.push((seg = { s: t, e: t }));
+      }
+      for (const { s: from, e: to } of segs) {
+        const f = players[id].frames[from];
+        const kit = !!f.hasDefuser;
+        const needs = kit ? DEFUSE_KIT_S : DEFUSE_S;
+        const left = bombLeft(from);
+        const held = (to - from + 1) / rate;
+        const diedAt = data.deadPlayerPositions?.[id] ? lastTick(id) : undefined;
+        const outcome =
+          defused && held >= needs - 0.3
+            ? "defused"
+            : boom !== undefined && boom <= to + 2
+              ? "bomb exploded"
+              : diedAt !== undefined && diedAt <= to + 4
+                ? "killed while defusing"
+                : "let go";
+        const money = frameAt(id, start)?.currentMoney;
+        attempts.push({
+          t: at(from),
+          tick: from,
+          event: "defuse",
+          by: name(id),
+          with_kit: kit,
+          needs_s: needs,
+          ...(left !== null ? { bomb_left_s: r1(left), in_time: left >= needs } : {}),
+          held_s: r1(held),
+          outcome,
+          // the classic: no kit, not enough time without one, enough with one
+          ...(!kit && left !== null && left < DEFUSE_S && left >= DEFUSE_KIT_S
+            ? { kit_would_have_made_it: true, short_by_s: r1(DEFUSE_S - left), ...(typeof money === "number" ? { could_have_bought_kit: money >= KIT_PRICE } : {}) }
+            : {}),
+        });
+      }
     }
-    const boom = bombTicks.find((t) => bomb.frames[t].hasExploded);
+    for (const a of attempts) if (!only || a.by === name(only)) events.push(a);
+    if (defused) {
+      const end = bombTicks.filter((t) => bomb.frames[t].isBeingDefused).pop();
+      if (end !== undefined) events.push({ t: at(end), tick: end + 0.5, event: "bomb defused", bomb_left_s: bombLeft(end) === null ? null : r1(bombLeft(end)!) });
+    }
     if (boom !== undefined) events.push({ t: at(boom), tick: boom, event: "bomb exploded" });
   }
 
@@ -434,8 +566,21 @@ interface Thrown {
   end: Pos;
   endTick: number;
   team: number;
+  /** grenadeType, e.g. weapon_flashbang */
+  kind: string;
+  /** position per tick */
+  frames: Record<number, Pos>;
   used?: boolean;
 }
+
+const GRENADE_NAMES: Record<string, string> = {
+  weapon_flashbang: "flashbang",
+  weapon_smokegrenade: "smoke",
+  weapon_hegrenade: "HE grenade",
+  weapon_molotov: "molotov",
+  weapon_incgrenade: "incendiary",
+  weapon_decoy: "decoy",
+};
 
 /** Every grenade flight of the round, with the teammate standing nearest to where it started (its thrower). */
 function projectiles(data: Json, frameAt: (id: string, tick: number) => Json | undefined, ids: string[]): Thrown[] {
@@ -463,7 +608,7 @@ function projectiles(data: Json, frameAt: (id: string, tick: number) => Json | u
         if (Math.hypot(sx, sy) > 2 && sx * d[0] + sy * d[1] < 0) bounced = true;
       }
     }
-    return [{ thrower, start, startTick: ticks[0], bounced, end: g.frames[ticks[ticks.length - 1]].position, endTick: ticks[ticks.length - 1], team: g.teamNumber }];
+    return [{ thrower, start, startTick: ticks[0], bounced, end: g.frames[ticks[ticks.length - 1]].position, endTick: ticks[ticks.length - 1], team: g.teamNumber, kind: g.grenadeType ?? "", frames: Object.fromEntries(ticks.map((t) => [t, g.frames[t].position])) }];
   });
 }
 
