@@ -128,6 +128,8 @@ describe("unofficial, no login", () => {
 
   test("get_match_details: forecasts, parties, ranks, platforms", async () => {
     const data = await call(await connect("on"), "get_match_details", { game_id: "g1", include_rounds: true });
+    assert.deepEqual(data.banned_players, [{ steam64Id: OTHER, steamNickname: "Other Player", banType: "vac" }]);
+    assert.equal(data.steam_share_code, "CSGO-aaaaa-bbbbb-ccccc-ddddd-eeeee");
     assert.equal(data.forecasts[0].winProbability, 40);
     assert.deepEqual(data.score, { started_t: 13, started_ct: 11 }); // not Leetify's teamScores order
     assert.equal(data.team_scores, undefined);
@@ -444,7 +446,10 @@ describe("unofficial, with login", () => {
     const data = await call(await connect("login"), "get_club");
     assert.equal(data.club.name, "Test Club");
     assert.deepEqual(data.members[0].ranks, [{ type: "premier", skillLevel: 13214 }]);
-    assert.deepEqual(data.week.players.map((p: { steam64Id: string }) => p.steam64Id), [OTHER, ME]);
+    assert.deepEqual(data.week.players.map((p: { steam64Id: string }) => p.steam64Id), [OTHER, ME, "76561190000000009"]);
+    assert.equal(data.week.players[1].aimRating, 55);
+    assert.equal(data.week.players[1].tradeKills, 3);
+    assert.deepEqual(data.week.your_place, { place: 2, of: 2 });
     assert.equal(data.map_stats.filters, undefined);
     assert.deepEqual(data.clubs, [{ id: CLUB, name: "Test Club", tag: "TC", members: 2, avgLeetifyRating: 0.012, winRate: 0.6 }]);
     assert.deepEqual(data.records[0], { stat: "kills", value: 35, map: "de_nuke", steamNickname: "Test Player", steam64Id: ME, matchResult: "win", gameId: "g1", gameFinishedAt: "2026-01-01T20:00:00.000Z" });

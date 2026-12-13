@@ -49,7 +49,7 @@ const line = (steam64: string, team: number, o: Record<string, unknown> = {}) =>
 
 const game = {
   id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", teamScores: [13, 11],
-  hasBannedPlayer: false, hasSkeletonStats: true, gamePlayerRoundSkeletonStats: [{ roundNumber: 1, steam64Id: ME }],
+  hasBannedPlayer: true, steamShareCode: "CSGO-aaaaa-bbbbb-ccccc-ddddd-eeeee", hasSkeletonStats: true, gamePlayerRoundSkeletonStats: [{ roundNumber: 1, steam64Id: ME }],
   details: { serverName: "test server", tickrate: 64, gameMode: null, mpMaxrounds: 24, surrenderedByInitialTeamNumber: null },
   winRateForecasts: [{ initialTeamNumber: 2, winProbability: 40, loseProbability: 57, tieProbability: 3, teamAvgRank: 12000, expectedRoundDiff: -1 }],
   parties: [{ party: 0, steam64Id: ME }, { party: 0, steam64Id: "76561190000000003" }],
@@ -110,6 +110,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       const { gameIds } = JSON.parse(body);
       return send(200, gameIds.map((id: string, i: number) => ({ id, finishedAt: `2026-01-0${i + 1}T20:00:00.000Z`, dataSource: "matchmaking", mapName: "de_mirage", score: [13, 5], playerStats: [{ hltvRating: 1 + i / 10, leetifyRating: 0.01, aim: 50, matchResult: "win", dataSourceRanks: { rankValue: 13000, rankType: 11, rankValueChange: id === "g3" ? 120 : -80 } }] })));
     }
+    if (p === `/bans/games/${GAME}`) return send(200, { players: [{ steam64Id: OTHER, steamNickname: "Other Player", steamAvatarUrl: "x", banType: "vac" }] });
     if (p === `/games/${GAME}/opening-duels/players`) return send(200, [{ gameId: GAME, steam64Id: ME, name: "Test Player", attempts: 0.2, success: 0.5, tradedRate: 0.3, openingKillConversion: 1, openingDeathConversion: 0.5, bestWeapon: null, killedBy: { itemName: "M4A1-S" }, killedPlayer: "N/A" }, { gameId: GAME, steam64Id: OTHER, name: "Other Player", attempts: 0.1, success: 1, killedBy: null, killedPlayer: "Test Player" }]);
     if (p === `/profile/${ME}/meta`) return send(200, { name: "Test Player", steam64Id: ME, leetifyUserId: "lu-1", isProPlan: true, isLeetifyStaff: false, badges: [] });
     if (p === `/profile/${ME}/sidebar-games`) {
@@ -174,7 +175,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === "/maps/history") return send(200, { allMapsWithPeriods: [{ mapName: "de_nuke", totalGames: 2 }, { mapName: "de_mirage", totalGames: 9 }], filters });
     if (p === "/user/game-filters") return send(200, { availableClubMembers: { [CLUB]: [] }, availableLabels: [{ id: "label-1", name: "Stack" }] });
     if (p === `/clubs/info/${CLUB}`) return send(200, { id: CLUB, name: "Test Club", tag: "TC", members: [{ steamNickname: "Test Player", steam64Id: ME, role: "owner", ranks: [{ type: "premier", skillLevel: 13214 }, { type: "de_nuke", skillLevel: 0 }] }] });
-    if (p.startsWith(`/club/${CLUB}/leaderboards/week/`)) return send(200, { from: "2026-01-05T07:00:00.000Z", to: "2026-01-12T06:59:59.999Z", players: [{ steam64Id: ME, leetifyRating: 0.02, ranks: [] }, { steam64Id: OTHER, leetifyRating: 0.05, ranks: [] }] });
+    if (p.startsWith(`/club/${CLUB}/leaderboards/week/`)) return send(200, { from: "2026-01-05T07:00:00.000Z", to: "2026-01-12T06:59:59.999Z", players: [{ steam64Id: ME, leetifyRating: 0.02, aimRating: 55, totalMatches: 4, tradeKills: 3, ranks: [] }, { steam64Id: OTHER, leetifyRating: 0.05, ranks: [] }, { steam64Id: "76561190000000009", leetifyRating: null, totalMatches: 0, ranks: [] }] });
     if (p === `/club/${CLUB}/club-bests`) return send(200, { clubBests: [{ mapName: "de_nuke", skillId: "kills", value: 35, steamNickname: "Test Player", steam64Id: ME, steamAvatarUrl: "x", gameId: GAME, matchResult: "win", scores: [13, 7], gameFinishedAt: "2026-01-01T20:00:00.000Z" }] });
     if (p === `/club/${CLUB}/map-stats/all-maps`) return send(200, { fiveVsFourRoundsPlayed: 10, filters, availableMapNames: [] });
     if (p === `/available-progress-reports/${ME}`) return send(200, [{ year: 2025, quarter: "q4" }, { year: 2026, quarter: "q1" }, { year: 2025, quarter: "annual" }]);

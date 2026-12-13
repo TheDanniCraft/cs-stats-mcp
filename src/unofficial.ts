@@ -112,7 +112,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get match details (extended)",
       summary: "Everything Leetify's match page knows about one match: the win chances before the match, team average ranks, premades (parties), each player's rank before and after, and per player HLTV rating, KAST, first bullet accuracy, time to kill, opening duels, trades and more.",
-      details: `"score" gives the rounds won per team, by the team number the players started on (started_t = the team with initialTeamNumber 2, started_ct = 3, see "players"). "forecasts": winProbability/loseProbability/tieProbability are 0-100 percentages, teamAvgRank is the team's average CS Rating, expectedRoundDiff the expected round difference. "parties" groups players who queued together. "ranks" per player: rank and oldRank (Premier CS Rating or skill group). "platform_stats" holds FACEIT/Esplay/GamersClub/Perfect World/Renown/Wingman data where the match has it. include_rounds adds Leetify's per-round data (often empty). full=true returns the raw object (large). ${INTERNAL_UNITS}`,
+      details: `"score" gives the rounds won per team, by the team number the players started on (started_t = the team with initialTeamNumber 2, started_ct = 3, see "players"). "forecasts": winProbability/loseProbability/tieProbability are 0-100 percentages, teamAvgRank is the team's average CS Rating, expectedRoundDiff the expected round difference. "parties" groups players who queued together. "banned_players" lists players of the match who were banned later (with ban type and date as Leetify has them). steam_share_code is the match's CS2 share code (opens the match in the game's watch menu while Valve keeps the demo). "ranks" per player: rank and oldRank (Premier CS Rating or skill group). "platform_stats" holds FACEIT/Esplay/GamersClub/Perfect World/Renown/Wingman data where the match has it. include_rounds adds Leetify's per-round data (often empty). full=true returns the raw object (large). ${INTERNAL_UNITS}`,
       inputSchema: {
         game_id: gameId,
         include_rounds: z.boolean().optional().describe("Add Leetify's per-round data (gamePlayerRoundSkeletonStats), if the match has it."),
@@ -120,7 +120,8 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       },
     },
     async ({ game_id, include_rounds, full }) => {
-      const g = await internal!.game(game_id.trim());
+      const id = game_id.trim();
+      const [g, bans] = await Promise.all([internal!.game(id), internal!.matchBans(id).catch(() => null)]);
       if (full) return g;
       return {
         game_id: g.id,
@@ -132,6 +133,8 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
           ? { serverName: g.details.serverName, tickrate: g.details.tickrate, gameMode: g.details.gameMode, mpMaxrounds: g.details.mpMaxrounds, surrenderedByInitialTeamNumber: g.details.surrenderedByInitialTeamNumber }
           : null,
         has_banned_player: g.hasBannedPlayer,
+        banned_players: bans ? (bans.players ?? []).map(noAvatar) : null,
+        steam_share_code: g.steamShareCode ?? null,
         forecasts: g.winRateForecasts ?? [],
         parties: parties(g),
         players: matchPlayers(g),
@@ -723,8 +726,8 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     "login",
     {
       title: "Get club",
-      summary: "A Leetify club the account is in: members with their ranks, this week's club leaderboard (Leetify Rating), the club's records (best value per stat and map, and who holds it), and the club's map stats (5v4/4v5 rounds, CT/T rounds won, results).",
-      details: "Without club_id the account's first club is used; \"clubs\" lists all the account's clubs (ID, name, members, average Leetify Rating raw, win rate 0-1). week takes any date inside the wanted week (default: this week). leetifyRating is raw (show ×100 with a sign); null means no matches that week.",
+      summary: "A Leetify club the account is in: members with their ranks, this week's club leaderboard (Leetify Rating, aim and utility rating, Premier rating, matches, kills, trade kills, enemies flashed) with the account's place in it, the club's records (best value per stat and map, and who holds it), and the club's map stats (5v4/4v5 rounds, CT/T rounds won, results).",
+      details: "Without club_id the account's first club is used; \"clubs\" lists all the account's clubs (ID, name, members, average Leetify Rating raw, win rate 0-1). week takes any date inside the wanted week (default: this week). In \"week\", leetifyRating is raw (show ×100 with a sign), aimRating/utilityRating 0-100, premierRating CS Rating; null means no matches that week. \"your_place\" is the account's place among the members who played that week (by Leetify Rating).",
       inputSchema: {
         club_id: z.string().optional().describe("Club ID (UUID). Omit for the account's first club."),
         week: z.string().optional().describe('A date in the wanted week, e.g. "2026-11-30". Default: this week.'),
@@ -744,6 +747,13 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         internal!.clubs().catch(() => null),
       ]);
       const { filters: _f, availableMapNames: _m, ...mapStats } = maps ?? {};
+      const me = await steam64(undefined);
+      const weekPlayers = [...(board?.players ?? [])]
+        .sort((a: Json, b: Json) => (b.leetifyRating ?? -9) - (a.leetifyRating ?? -9))
+        .map((p: Json) => ({
+          steamNickname: p.steamNickname, steam64Id: p.steam64Id, matches: p.totalMatches, leetifyRating: p.leetifyRating, aimRating: p.aimRating, utilityRating: p.utilityRating,
+          premierRating: p.premierRating, kills: p.totalKills, tradeKills: p.tradeKills, enemiesFlashed: p.enemiesFlashed, ranks: ranked(p.ranks),
+        }));
       return {
         clubs: all?.clubs
           ? all.clubs.map((c: Json) => ({ id: c.id, name: c.name, tag: c.tag, members: c.members?.length ?? 0, avgLeetifyRating: c.avgLeetifyRating ?? null, winRate: c.winRate ?? null }))
@@ -753,9 +763,12 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         week: board && {
           from: board.from,
           to: board.to,
-          players: [...(board.players ?? [])]
-            .sort((a: Json, b: Json) => (b.leetifyRating ?? -9) - (a.leetifyRating ?? -9))
-            .map((p: Json) => ({ steamNickname: p.steamNickname, steam64Id: p.steam64Id, leetifyRating: p.leetifyRating, ranks: ranked(p.ranks) })),
+          players: weekPlayers,
+          your_place: (() => {
+            const played = weekPlayers.filter((p: Json) => p.leetifyRating != null);
+            const i = played.findIndex((p: Json) => p.steam64Id === me);
+            return i < 0 ? null : { place: i + 1, of: played.length };
+          })(),
         },
         records: bests
           ? (bests.clubBests ?? []).map((b: Json) => ({ stat: b.skillId, value: b.value, map: b.mapName, steamNickname: b.steamNickname, steam64Id: b.steam64Id, matchResult: b.matchResult, gameId: b.gameId, gameFinishedAt: b.gameFinishedAt }))
@@ -790,11 +803,11 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     "login",
     {
       title: "Get spray control",
-      summary: "How well the player controls the recoil of the AK-47, M4A4 and M4A1-S: Leetify's ideal spray path per bullet next to the player's actual one, and how far they are apart.",
+      summary: "How well the player controls the recoil of their main sprayable weapons (AK-47, M4A4, M4A1-S, Galil AR, FAMAS, P90, MP9, MP7, MAC-10, Negev, as far as Leetify has data): Leetify's ideal spray path per bullet next to the player's actual one, and how far they are apart.",
       details:
         'Per bullet, "weapon" is the ideal path (perfect recoil compensation) and "player" the player\'s average path, in the units of Leetify\'s spray chart; "deviation" is the distance between them. The closer the deviation is to 0, the better the spray follows the ideal path. "computed" (by this server) has the average deviation per phase of the spray (bullets 1-10, 11-20, 21-30) and relative_deviation, the total deviation divided by the total distance of the ideal path from the first bullet: as a rough guide, below 0.10 (10%) the spray stays close to the ideal path, above that it noticeably drifts away. Use the phases to say where it goes wrong (e.g. fine for the first bullets, pulling too far down or sideways later: compare playerX/playerY with weaponX/weaponY). Default period: Leetify\'s current period, as in the app.',
       inputSchema: {
-        weapon: z.string().optional().describe('Only this weapon, e.g. "AK-47", "M4A4", "M4A1-S".'),
+        weapon: z.string().optional().describe('Only this weapon, e.g. "AK-47", "M4A4", "M4A1-S", "Galil AR", "MP9".'),
         from: dateArg("Only matches from this date on"),
         to: dateArg("Only matches up to this date"),
         data_sources: many('Only these platforms, e.g. ["matchmaking"], ["faceit"].'),

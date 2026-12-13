@@ -158,6 +158,11 @@ export class InternalClient {
     return this.get(`/profile/${steam64}/personal-bests/cs2`);
   }
 
+  /** Players of a match who were banned (VAC, game or FACEIT ban) after it. */
+  matchBans(gameId: string): Promise<{ players: Json[] }> {
+    return this.get(`/bans/games/${encodeURIComponent(gameId)}`);
+  }
+
   /** Opening duel summary per player of one match. */
   openingDuelPlayers(gameId: string): Promise<Json[]> {
     return this.get(`/games/${encodeURIComponent(gameId)}/opening-duels/players`);
