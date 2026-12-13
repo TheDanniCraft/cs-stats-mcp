@@ -292,7 +292,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
         side: side(live.teamNumber ?? last.teamNumber),
         money_at_start: first.currentMoney ?? null,
         money_after_buy: live.currentMoney,
-        weapons: (live.weapons ?? []).filter((w: string) => w !== "weapon_knife" && !w.startsWith("weapon_knife")).map(short),
+        weapons: (live.weapons ?? []).filter((w: string) => !/knife|bayonet/.test(w)).map(short),
         armor: live.armor ?? null,
         helmet: live.hasHelmet ?? null,
         defuse_kit: live.hasDefuser ?? null,
@@ -671,12 +671,9 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   for (const e of events) delete e.tick;
 
   // Economy per side: what the team had before and after the buy. A pistol round: everyone starts with at most
-  // $1000, no armor and only a pistol.
-  const PISTOLS = new Set(["glock", "hkp2000", "usp_silencer", "c4"]);
+  // $1000 (after a lost round there is at least $1400). The first frame can still show the last round's weapons.
   const starts = Object.entries(players).map(([id, p]) => p.frames[(ticksOf.get(id) ?? [])[0]] ?? {});
-  const pistolRound =
-    starts.length > 0 &&
-    starts.every((f: Json) => (f.currentMoney ?? 0) <= 1000 && !f.armor && (f.weapons ?? []).every((w: string) => w.startsWith("weapon_knife") || PISTOLS.has(short(w))));
+  const pistolRound = starts.length > 0 && starts.every((f: Json) => f.currentMoney !== undefined && f.currentMoney <= 1000);
   const economy: Record<string, { money_at_start: number; money_after_buy: number }> = {};
   for (const p of lineup) {
     if (!p.side) continue;

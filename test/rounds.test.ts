@@ -151,8 +151,9 @@ test("the lineup shows what a player bought after freeze time", () => {
 
 test("money at the start, economy per side and the pistol round", () => {
   const frames = (side: number, weapon: string, money: number, after: number) => ({
-    0: fr(side, 0, { weapons: [weapon], currentMoney: money, armor: 0 }),
-    64: fr(side, 0, { weapons: [weapon], currentMoney: after, armor: after < money ? 100 : 0 }),
+    // the first frame can still hold the last round's rifle
+    0: fr(side, 0, { weapons: ["weapon_bayonet", weapon, "weapon_ak47"], currentMoney: money, armor: 0 }),
+    64: fr(side, 0, { weapons: ["weapon_bayonet", weapon], currentMoney: after, armor: after < money ? 100 : 0 }),
   });
   const r: any = recapRound(
     {
@@ -167,6 +168,6 @@ test("money at the start, economy per side and the pistol round", () => {
     undefined,
   );
   assert.equal(r.round_type, "pistol round");
-  assert.deepEqual([r.players[0].money_at_start, r.players[0].money_after_buy], [800, 150]);
+  assert.deepEqual([r.players[0].money_at_start, r.players[0].money_after_buy, r.players[0].weapons], [800, 150, ["glock"]]);
   assert.deepEqual(r.economy, { T: { money_at_start: 800, money_after_buy: 150 }, CT: { money_at_start: 800, money_after_buy: 800 } });
 });
