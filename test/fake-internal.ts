@@ -90,8 +90,8 @@ const frame = (team: number, x: number, o: Record<string, unknown> = {}) => ({ t
 const viewerRound = {
   meta: { mapName: "de_nuke", mapScale: 1 / 7, fromTick: 0, toTick: 640, tickRate: 64, roundFreezeEndTick: 64, roundNumber: 1 },
   playerPositions: {
-    [ME]: { name: "Test Player", steam64Id: ME, frames: { 0: frame(2, 10, { hasC4: true, yaw: 0 }), 64: frame(2, 10, { hasC4: true, currentMoney: 50, yaw: 0 }), 160: frame(2, 150, { hasC4: true, yaw: 180, weapon: "weapon_ak47" }), 320: frame(2, 150) } },
-    [OTHER]: { name: "Other Player", steam64Id: OTHER, frames: { 0: frame(3, 150), 64: frame(3, 150, { hasDefuser: true }), 100: frame(3, 152, { hasDefuser: true, weapon: "weapon_knife" }), 200: frame(3, 152) } },
+    [ME]: { name: "Test Player", steam64Id: ME, frames: { 0: frame(2, 10, { hasC4: true, yaw: 0 }), 64: frame(2, 10, { hasC4: true, currentMoney: 50, yaw: 0 }), 96: frame(2, 10, { currentMoney: 50, yaw: 0, weapon: "weapon_glock" }), 160: frame(2, 150, { hasC4: true, yaw: 180, weapon: "weapon_ak47" }), 320: frame(2, 150) } },
+    [OTHER]: { name: "Other Player", steam64Id: OTHER, frames: { 0: frame(3, 150), 64: frame(3, 150, { hasDefuser: true }), 100: frame(3, 152, { hasDefuser: true, weapon: "weapon_knife" }), 140: frame(3, 152, { hasDefuser: true, health: 73 }), 200: frame(3, 152, { health: 73 }) } },
   },
   deadPlayerPositions: { [OTHER]: { name: "Other Player", steam64Id: OTHER, frames: { 200: { position: pos(150), teamNumber: 3 } } } },
   playerDeathEvents: { e1: { attackerSteam64Id: ME, attackerName: "Test Player", attackerTeamNumber: 2, victimSteam64Id: OTHER, victimName: "Other Player", victimTeamNumber: 3, startTick: 200, weapon: "weapon_ak47", headshot: true, thruSmoke: true, penetrated: 0 } },
@@ -100,8 +100,10 @@ const viewerRound = {
   detonatedFlashbangsPositions: {},
   detonatedHePositions: {},
   detonatedInfernoPositions: {},
-  // two rifle shots by ME (yaw 180 = west, toward T Spawn) and a knife swing by OTHER, which is not shooting
-  shots: { frames: { 100: { shots: [{ yaw: 90, position: pos(152) }] }, 190: { shots: [{ yaw: 180, position: pos(150) }] }, 200: { shots: [{ yaw: 180, position: pos(150) }] } } },
+  // a shot by ME from spawn that hits OTHER (100 → 73), two rifle shots by ME (yaw 180 = west, toward T Spawn) and a knife swing by OTHER, which is not shooting
+  shots: { frames: { 130: { shots: [{ yaw: 0, position: pos(10) }] }, 100: { shots: [{ yaw: 90, position: pos(152) }] }, 190: { shots: [{ yaw: 180, position: pos(150) }] }, 200: { shots: [{ yaw: 180, position: pos(150) }] } } },
+  // ME drops the bomb at spawn and picks it up again on the way
+  droppedBombPositions: { frames: { 96: { position: pos(12) }, 97: { position: pos(12) } } },
   plantedBombPosition: { position: pos(150), frames: { 300: { isPlanted: true, hasExploded: false, isBeingDefused: false }, 600: { isPlanted: true, hasExploded: true, isBeingDefused: false } } },
 };
 

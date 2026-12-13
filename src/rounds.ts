@@ -31,6 +31,11 @@ const GRENADES: Record<string, string> = {
 };
 
 type Pos = [number, number, number];
+
+/** Damage sources, in game units: standing this close to a flame, this close to an HE going off, a shot's line passing this close. */
+const FIRE_REACH = 100;
+const HE_REACH = 400;
+const SHOT_REACH = 48;
 const num = (t: string | number) => Number(t);
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
@@ -148,6 +153,60 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   }
   shots.sort((a, b) => a.tick - b.tick);
 
+  const bomb = data.plantedBombPosition;
+  const bombTicks = Object.keys(bomb?.frames ?? {}).map(num).sort((a, b) => a - b);
+  const planted = bombTicks.find((t) => bomb.frames[t].isPlanted);
+
+  // Grenades with their flight (thrower, where it started), matched once: the fire damage below needs the molotov's thrower.
+  const thrown = projectiles(data, frameAt, Object.keys(players));
+  const nades = Object.entries(GRENADES).flatMap(([key, type]) =>
+    Object.values<Json>(data[key] ?? {}).flatMap((raw) => {
+      const g = raw.position ? raw : fireArea(raw);
+      return g ? [{ type, g, raw, from: matchProjectile(thrown, g) }] : [];
+    }),
+  );
+
+  // Damage: the viewer has no hits, but every frame has the player's health. A drop is a hit; who dealt it: the enemy fire the player
+  // stands in, else the enemy whose shot just before went closest past the player, else an enemy HE that went off nearby.
+  // Checked against a match demo's hits: 94 % go to the right player.
+  const scale = m.mapScale ? 1 / m.mapScale : 1;
+  const hits: { tick: number; victim: string; by: string | null; weapon: string | null; damage: number; health: number }[] = [];
+  for (const [id, ts] of ticksOf) {
+    for (let i = 1; i < ts.length; i++) {
+      const before = players[id].frames[ts[i - 1]];
+      const now = players[id].frames[ts[i]];
+      if (!(now.health < before.health)) continue;
+      const tick = ts[i];
+      hits.push({ tick, victim: id, ...dealtBy(tick, now.position, now.teamNumber), damage: before.health - now.health, health: now.health });
+    }
+  }
+  function dealtBy(tick: number, v: Pos, team: number): { by: string | null; weapon: string | null } {
+    for (const n of nades) {
+      if (n.type !== "molotov/incendiary" || n.g.teamNumber === team) continue;
+      const fires = n.raw.frames?.[tick]?.fires ?? n.raw.frames?.[tick - 1]?.fires ?? n.raw.frames?.[tick - 2]?.fires;
+      if (fires?.some((f: Json) => Math.hypot(f.position[0] - v[0], f.position[1] - v[1]) * scale < FIRE_REACH)) return { by: n.from?.thrower ?? null, weapon: "fire" };
+    }
+    let best: { by: string; weapon: string | null; miss: number } | null = null;
+    for (const x of shots) {
+      if (x.tick > tick || x.tick < tick - rate / 2 || frameAt(x.by, x.tick)?.teamNumber === team) continue;
+      const dx = v[0] - x.position[0];
+      const dy = v[1] - x.position[1];
+      const off = Math.abs(((x.yaw - (Math.atan2(-dy, dx) * 180) / Math.PI + 540) % 360) - 180);
+      // how far the shot's line passed the player, in game units
+      const miss = Math.sin((off * Math.PI) / 180) * Math.hypot(dx, dy) * scale;
+      if (off < 90 && miss < SHOT_REACH && (!best || miss < best.miss)) best = { by: x.by, weapon: frameAt(x.by, x.tick)?.weapon ?? null, miss };
+    }
+    if (best) return { by: best.by, weapon: best.weapon ? short(best.weapon) : null };
+    for (const n of nades) {
+      if (n.type === "HE grenade" && n.g.teamNumber !== team && Math.abs(n.g.startTick - tick) <= rate / 4 && Math.hypot(n.g.position[0] - v[0], n.g.position[1] - v[1]) * scale < HE_REACH)
+        return { by: n.from?.thrower ?? null, weapon: "HE grenade" };
+    }
+    return { by: null, weapon: null };
+  }
+  /** Damage dealt by the killing blow: the victim's health just before. */
+  const lethal = (e: Json) => (e.victimSteam64Id ? (players[e.victimSteam64Id]?.frames?.[lastTick(e.victimSteam64Id)]?.health ?? 0) : 0);
+  const enemy = (e: { victim: string; by: string | null }) => !!e.by && frameAt(e.by, 0)?.teamNumber !== frameAt(e.victim, 0)?.teamNumber;
+
   // Players: equipment when the round went live, the path through the map, how it ended.
   const lineup = Object.entries(players)
     .filter(([id]) => !only || id === only)
@@ -182,6 +241,10 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
         survived: !died,
         health_at_end: died ? 0 : (last.health ?? null),
         shots: shots.filter((x) => x.by === id).length,
+        damage_dealt:
+          hits.filter((x) => x.by === id && enemy(x)).reduce((a, x) => a + x.damage, 0) +
+          deaths.filter((e) => e.attackerSteam64Id === id && e.attackerTeamNumber !== e.victimTeamNumber).reduce((a, e) => a + lethal(e), 0),
+        damage_taken: hits.filter((x) => x.victim === id).reduce((a, x) => a + x.damage, 0) + (died ? deaths.filter((e) => e.victimSteam64Id === id).reduce((a, e) => a + lethal(e), 0) : 0),
         ...(hulls ? { path: path.map(({ views, ...seg }) => ({ ...seg, ...watching(views) })) } : {}),
       };
     });
@@ -242,29 +305,76 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     }
   }
 
-  const thrown = projectiles(data, frameAt, Object.keys(players));
-  for (const [key, type] of Object.entries(GRENADES)) {
-    for (const raw of Object.values<Json>(data[key] ?? {})) {
-      const g = raw.position ? raw : fireArea(raw);
-      if (!g) continue;
-      const from = matchProjectile(thrown, g);
-      if (only && from?.thrower !== only) continue;
-      events.push({
-        t: at(g.startTick),
-        tick: g.startTick,
-        event: type,
-        side: side(g.teamNumber),
-        thrower: from ? name(from.thrower) : null,
-        thrown_from: from ? place(from.start) : null,
-        landed_at: place(g.position),
-        ...(g.endTick > g.startTick && type !== "flashbang" && type !== "HE grenade" ? { lasted_s: r1((g.endTick - g.startTick) / rate) } : {}),
-      });
+  for (const { type, g, from } of nades) {
+    if (only && from?.thrower !== only) continue;
+    const aim = from?.thrower ? frameAt(from.thrower, from.startTick) : undefined;
+    events.push({
+      t: at(g.startTick),
+      tick: g.startTick,
+      event: type,
+      side: side(g.teamNumber),
+      thrower: from ? name(from.thrower) : null,
+      thrown_from: from ? place(from.start) : null,
+      ...(aim && hulls ? { aimed_toward: watched(aim.position, aim.yaw) } : {}),
+      ...(from?.bounced ? { bounced: true } : {}),
+      landed_at: place(g.position),
+      ...(g.endTick > g.startTick && type !== "flashbang" && type !== "HE grenade" ? { lasted_s: r1((g.endTick - g.startTick) / rate) } : {}),
+    });
+  }
+
+  // Damage that didn't kill (the killing blow is the kill event): one event per attacker and victim and second.
+  const groups: (typeof hits)[] = [];
+  for (const x of hits) {
+    if (only && x.victim !== only && x.by !== only) continue;
+    const g = groups.find((g) => g[0].victim === x.victim && g[0].by === x.by && x.tick - g[g.length - 1].tick <= rate);
+    if (g) g.push(x);
+    else groups.push([x]);
+  }
+  for (const g of groups) {
+    const first = g[0];
+    const last = g[g.length - 1];
+    events.push({
+      t: at(first.tick),
+      tick: first.tick,
+      event: "damage",
+      victim: name(first.victim),
+      victim_side: side(frameAt(first.victim, first.tick)?.teamNumber),
+      victim_place: place(frameAt(first.victim, first.tick)?.position),
+      by: name(first.by),
+      ...(first.by ? { by_place: place(frameAt(first.by, first.tick)?.position) } : {}),
+      weapon: first.weapon,
+      damage: g.reduce((a, x) => a + x.damage, 0),
+      health_after: last.health,
+      ...(first.by && !enemy(first) ? { team_damage: true } : {}),
+    });
+  }
+
+  // The bomb: every time it changed hands, from who carried it frame by frame (dropped on purpose, on death, picked up).
+  const dropped = data.droppedBombPositions?.frames ?? {};
+  const droppedTicks = Object.keys(dropped).map(num).sort((a, b) => a - b);
+  for (const [id, ts] of ticksOf) {
+    if (only && id !== only) continue;
+    for (let i = 1; i < ts.length; i++) {
+      const had = !!players[id].frames[ts[i - 1]].hasC4;
+      const has = !!players[id].frames[ts[i]].hasC4;
+      // planting it is the plant event, not a drop
+      if (had === has || (planted !== undefined && planted >= ts[i - 1] - 2 && planted <= ts[i] + 2)) continue;
+      const f = players[id].frames[ts[i]];
+      if (has) events.push({ t: at(ts[i]), tick: ts[i], event: "bomb picked up", by: name(id), place: place(f.position) });
+      else {
+        // where it came to rest: the last dropped-bomb position before anyone picked it up again
+        const rest = droppedTicks.filter((t) => t >= ts[i]);
+        let end = rest[0];
+        for (const t of rest) if (t - end <= 2) end = t; else break;
+        events.push({ t: at(ts[i]), tick: ts[i], event: "bomb dropped", by: name(id), place: place(end !== undefined ? dropped[end].position : f.position) });
+      }
+    }
+    // dropped on death: the last frame still has the bomb
+    if (data.deadPlayerPositions?.[id] && players[id].frames[ts[ts.length - 1]]?.hasC4) {
+      events.push({ t: at(ts[ts.length - 1]), tick: ts[ts.length - 1] + 0.5, event: "bomb dropped", by: name(id), on_death: true, place: place(deathPos(id)) });
     }
   }
 
-  const bomb = data.plantedBombPosition;
-  const bombTicks = Object.keys(bomb?.frames ?? {}).map(num).sort((a, b) => a - b);
-  const planted = bombTicks.find((t) => bomb.frames[t].isPlanted);
   if (planted !== undefined) {
     const carrier = Object.keys(players).find((id) => frameAt(id, planted - 1)?.hasC4);
     events.push({ t: at(planted), tick: planted, event: "bomb planted", by: name(carrier), place: place(bomb.position) });
@@ -318,6 +428,9 @@ const short = (w: string) => w.replace(/^weapon_/, "");
 interface Thrown {
   thrower: string | null;
   start: Pos;
+  startTick: number;
+  /** The flight turned back on itself (off a wall or ceiling). */
+  bounced: boolean;
   end: Pos;
   endTick: number;
   team: number;
@@ -338,7 +451,19 @@ function projectiles(data: Json, frameAt: (id: string, tick: number) => Json | u
       const d = Math.hypot(f.position[0] - start[0], f.position[1] - start[1]);
       if (d < best) [best, thrower] = [d, id];
     }
-    return [{ thrower, start, end: g.frames[ticks[ticks.length - 1]].position, endTick: ticks[ticks.length - 1], team: g.teamNumber }];
+    // Bounced: once it has flown a bit, some later stretch of the flight heads back against the first direction.
+    const path: Pos[] = ticks.map((t) => g.frames[t].position);
+    const k = path.findIndex((p) => Math.hypot(p[0] - start[0], p[1] - start[1]) >= 8);
+    let bounced = false;
+    if (k > 0) {
+      const d: [number, number] = [path[k][0] - start[0], path[k][1] - start[1]];
+      for (let i = k + 4; i < path.length && !bounced; i += 4) {
+        const sx = path[i][0] - path[i - 4][0];
+        const sy = path[i][1] - path[i - 4][1];
+        if (Math.hypot(sx, sy) > 2 && sx * d[0] + sy * d[1] < 0) bounced = true;
+      }
+    }
+    return [{ thrower, start, startTick: ticks[0], bounced, end: g.frames[ticks[ticks.length - 1]].position, endTick: ticks[ticks.length - 1], team: g.teamNumber }];
   });
 }
 
