@@ -10,7 +10,7 @@ import { z, type ZodRawShape } from "zod";
 import { LOGIN_OFF, ROUND_ECONOMY, SIDE, UNOFFICIAL_OFF, type Json } from "./internal.js";
 import { placeName } from "./callouts.js";
 import { recapRound, roundList, side } from "./rounds.js";
-import { ROUND_GUIDE } from "./guide.js";
+import { ROUND_GUIDE, ROUND_KNOWLEDGE } from "./guide.js";
 import { LeetifyError, type PlayerId } from "./leetify.js";
 import { COMPUTED_NOTE } from "./stats.js";
 import { fail, handle, type ToolContext } from "./tools.js";
@@ -204,7 +204,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         "Call it once per conversation before telling or judging rounds; it needs no arguments. It explains the data; judging the play is yours.",
       inputSchema: {},
     },
-    async () => ({ how_to_read: ROUND_GUIDE }),
+    async () => ({ how_to_read: ROUND_GUIDE, how_rounds_usually_go: ROUND_KNOWLEDGE }),
   );
 
   tool(

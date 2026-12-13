@@ -15,3 +15,13 @@ export const ROUND_GUIDE = `How to read a round recap:
 - Places are CS2 callouts; near a border one can be off. "watching"/"toward" follow the view direction in 2D and ignore smaller walls, so they show the direction, not that the player could see someone.
 - Tell what the data shows and say where it has gaps; don't fill them with guessed intentions. When the player remembers a round differently, their memory of intentions wins; check the facts (positions, times, damage) against it.`;
 
+/**
+ * How rounds usually go, measured with get_round_recap's logic over about 2,400 Premier rounds from 0 to 30k+ rating
+ * (December 2026). Knowledge for reading a round, not a verdict on one: the server never judges a round.
+ */
+export const ROUND_KNOWLEDGE = `How rounds usually go (measured over about 2,400 Premier rounds from 0 to 30k+ rating, December 2026). Background for reading a round; judging it is yours, with what the round's data shows.
+- Pistol rounds are split within a side: some players buy kevlar, others grenades (after kevlar, $150 is left: no smoke, flash or molotov). The higher the rating, the clearer the roles: at 25k+ the kevlar players take the first fights (about a quarter of them are in their side's first kill or death) and the grenade buyers almost never are (3% at 30k+); they throw for the others (about 80% of bought grenades get thrown at every rating). Below 25k the roles are mixed (grenade buyers are in the first fight about as often as kevlar players), and at 0-5k more players buy grenades than kevlar. So a player without kevlar in a pistol round is usually part of that split; what tells more is whether their grenades were used and what for.
+- Dying with grenades: in the first fight of a side (dying 3 s or less after their side's first contact) 75-83% of the dead still hold a grenade, at every rating: there was no chance to throw. Later in the round it is about 60%. A death with grenades in hand says little by itself; look at how much time the player had and what was happening (standing on a site during an execute vs picked off at the first corner).
+- Executes: in full-buy T rounds with a plant, the Ts alive at the plant who had grenades but threw none before it are 5-10% at 15k+ and 13-18% below. Smokes are often kept for after the plant: 24-34% of bought smokes are still unthrown at the plant, at every rating.
+- After the plant, Ts who die still hold grenades less often at higher ratings (28-31% at 25k+, 39-48% below).`;
+

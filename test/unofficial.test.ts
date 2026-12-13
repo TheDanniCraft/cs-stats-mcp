@@ -203,6 +203,7 @@ describe("unofficial, no login", () => {
     const guide = await call(c, "get_analysis_guide", {});
     assert.match(guide.how_to_read, /Trade: killing the enemy who killed a teammate within 5 s/);
     assert.match(guide.how_to_read, /get_premier_leaderboard/);
+    assert.match(guide.how_rounds_usually_go, /judging it is yours/);
     const mine = await call(c, "get_round_recap", { game_id: "g1", round: 1, player: OTHER });
     assert.equal(mine.players.length, 1);
     assert.deepEqual(mine.events.map((e: { event: string }) => e.event), ["damage", "kill", "bomb planted", "bomb exploded"]);
