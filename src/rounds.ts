@@ -202,14 +202,24 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       const now = players[id].frames[ts[i]];
       if (!(now.health < before.health)) continue;
       const tick = ts[i];
-      hits.push({ tick, victim: id, ...dealtBy(tick, now.position, now.teamNumber, id), damage: before.health - now.health, health: now.health });
+      hits.push({ tick, victim: id, ...dealtBy(tick, now.position, now.teamNumber, id, before.health - now.health), damage: before.health - now.health, health: now.health });
     }
   }
-  function dealtBy(tick: number, v: Pos, team: number, id: string): { by: string | null; weapon: string | null } {
+  function heAt(tick: number, v: Pos, byTeam: typeof nades, within: number): { by: string | null; weapon: string } | null {
+    for (const n of byTeam) {
+      if (n.type === "HE grenade" && tick >= n.g.startTick - within && tick <= n.g.startTick + within && Math.hypot(n.g.position[0] - v[0], n.g.position[1] - v[1]) * scale < HE_REACH)
+        return { by: n.from?.thrower ?? null, weapon: "HE grenade" };
+    }
+    return null;
+  }
+  function dealtBy(tick: number, v: Pos, team: number, id: string, damage: number): { by: string | null; weapon: string | null } {
     // the replay marks the bomb exploded about 1.5 s before its damage lands
     if (boom !== undefined && tick >= boom - 2 && tick <= boom + 3 * rate) return { by: null, weapon: "bomb" };
     // enemy grenades first, then the team's own (team damage)
     const byTeam = [...nades.filter((n) => n.g.teamNumber !== team), ...nades.filter((n) => n.g.teamNumber === team)];
+    // an HE going off next to the player at that very moment beats a fire they stand in or a shot
+    const heNow = damage > 10 ? heAt(tick, v, byTeam, rate / 8) : null;
+    if (heNow) return heNow;
     for (const n of byTeam) {
       if (n.type !== "molotov/incendiary") continue;
       const fires = n.raw.frames?.[tick]?.fires ?? n.raw.frames?.[tick - 1]?.fires ?? n.raw.frames?.[tick - 2]?.fires;
@@ -220,7 +230,11 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       const p = x.frames[tick] ?? x.frames[tick - 1];
       // an HE at the end of its flight is the explosion, not a hit by the grenade itself
       if (x.kind === "weapon_hegrenade" && tick >= x.endTick - rate / 2) continue;
-      if (p && x.thrower !== id && Math.hypot(p[0] - v[0], p[1] - v[1]) * scale < IMPACT_REACH && Math.abs(p[2] - v[2]) < 96)
+      if (!p || x.thrower === id || Math.hypot(p[0] - v[0], p[1] - v[1]) * scale >= IMPACT_REACH || Math.abs(p[2] - v[2]) >= 96) continue;
+      // a molotov bursting at the player's feet: the damage is its fire, which the replay lists a moment later
+      if (/molotov|incgrenade/.test(x.kind) && tick >= x.endTick - rate / 2) return { by: x.thrower, weapon: "fire" };
+      // a grenade hitting a player directly does only a few HP
+      if (damage <= 10)
         return { by: x.thrower, weapon: `${GRENADE_NAMES[x.kind] ?? "grenade"} impact` };
     }
     let best: { by: string; weapon: string | null; miss: number } | null = null;
@@ -234,10 +248,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       if (off < 90 && miss < SHOT_REACH && (!best || miss < best.miss)) best = { by: x.by, weapon: frameAt(x.by, x.tick)?.weapon ?? null, miss };
     }
     if (best) return { by: best.by, weapon: best.weapon ? short(best.weapon) : null };
-    for (const n of byTeam) {
-      if (n.type === "HE grenade" && tick >= n.g.startTick - rate / 2 && tick <= n.g.startTick + rate / 2 && Math.hypot(n.g.position[0] - v[0], n.g.position[1] - v[1]) * scale < HE_REACH)
-        return { by: n.from?.thrower ?? null, weapon: "HE grenade" };
-    }
+    const he = heAt(tick, v, byTeam, rate / 2);
+    if (he) return he;
     if (fell(id, tick) >= FALL) return { by: null, weapon: "fall" };
     return { by: null, weapon: null };
   }
@@ -423,14 +435,14 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   }
 
   // Damage that didn't kill (the killing blow is the kill event): one event per attacker and victim and second.
-  // A group ends when someone else hits the victim or a kill happens in between, so health_after and trade_attempt stay in order.
+  // A group ends when someone else (or another weapon) hits the victim or a kill happens in between, so health_after and trade_attempt stay in order.
   const groups: (typeof hits)[] = [];
   const lastOf = new Map<string, (typeof hits)>();
   for (const x of hits) {
     if (only && x.victim !== only && x.by !== only) continue;
     const g = lastOf.get(x.victim);
     const killBetween = g && deaths.some((d) => d.startTick > g[g.length - 1].tick && d.startTick <= x.tick);
-    if (g && g[0].by === x.by && x.tick - g[g.length - 1].tick <= rate && !killBetween) g.push(x);
+    if (g && g[0].by === x.by && g[0].weapon === x.weapon && x.tick - g[g.length - 1].tick <= rate && !killBetween) g.push(x);
     else {
       groups.push([x]);
       lastOf.set(x.victim, groups[groups.length - 1]);
@@ -485,7 +497,9 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     // picked up when it stops lying there before the replay ends (and wasn't planted)
     if (to < lastFrame - 2 && !(planted !== undefined && Math.abs(planted - to) <= 2)) {
       // the player whose hasC4 turns on then (exact), else the T nearest to it
-      const took = Object.keys(players).find((id) => id !== by && !frameAt(id, to - 2)?.hasC4 && [to, to + 1, to + 2, to + 3, to + 4].some((t) => frameAt(id, t)?.hasC4));
+      // (hasC4 can turn on a few frames early, while the bomb still lies, so look at who holds it just after)
+      const holding = Object.keys(players).filter((id) => [to + 1, to + 2, to + 3, to + 4].every((t) => !alive(id, t) || frameAt(id, t)?.hasC4) && frameAt(id, to + 1)?.hasC4);
+      const took = holding.find((id) => id !== by) ?? holding[0];
       const who = took ?? nearestT(to + 1, rest);
       bombEvents.push({ t: at(to + 1), tick: to + 1, event: "bomb picked up", by: name(who), place: place(rest) });
     }
@@ -551,6 +565,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   }
   type Change = { tick: number; id: string; kind: "bought" | "sold back" | "dropped" | "picked up"; items: string[]; money?: number; out?: string[] };
   const changes: Change[] = [];
+  const spends: { tick: number; id: string; money: number | undefined; team: number; used?: boolean }[] = [];
   for (const [id, ts] of ticksOf) {
     for (let i = 1; i < ts.length; i++) {
       const before = players[id].frames[ts[i - 1]];
@@ -561,14 +576,22 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       if (!before.hasHelmet && now.hasHelmet) gained.push("helmet");
       if ((before.armor ?? 0) < (now.armor ?? 0) && (now.currentMoney ?? 0) < (before.currentMoney ?? 0)) gained.push("kevlar");
       const lost = diff(counts(now.weapons), counts(before.weapons));
-      if (!gained.length && !lost.length) continue;
       const spent = (before.currentMoney ?? 0) - (now.currentMoney ?? 0);
       const tick = ts[i];
+      const buying = tick <= start + BUY_TIME_S * rate;
+      // armor sold back
+      if (buying && spent < 0 && before.hasHelmet && !now.hasHelmet) lost.push("helmet");
+      if (buying && spent < 0 && (now.armor ?? 0) < (before.armor ?? 0) && !(before.hasHelmet && !now.hasHelmet && now.armor)) lost.push("kevlar");
+      // money spent on nothing that stayed: a weapon bought and dropped at once (for a teammate)
+      if (buying && spent > 0 && !gained.length && !lost.length) spends.push({ tick, id, money: now.currentMoney, team: now.teamNumber });
+      if (!gained.length && !lost.length) continue;
+      // the first moments after spawning: the inventory is still settling (last half's weapons going away)
+      if (tick - ts[0] <= 4 && !gained.length && spent === 0) continue;
       // thrown grenades are grenade events already
       const notThrown = lost.filter((w) => !thrown.some((x) => x.thrower === id && sameGrenade(w, x.kind) && Math.abs(x.startTick - tick) <= rate));
       if (gained.length && spent > 0) changes.push({ tick, id, kind: "bought", items: gained, money: now.currentMoney });
       else if (gained.length) changes.push({ tick, id, kind: "picked up", items: gained, out: notThrown });
-      if (notThrown.length && spent < 0) changes.push({ tick, id, kind: "sold back", items: notThrown, money: now.currentMoney });
+      if (notThrown.length && spent < 0 && buying) changes.push({ tick, id, kind: "sold back", items: notThrown, money: now.currentMoney });
       else if (notThrown.length) {
         if (!gained.length || spent > 0) changes.push({ tick, id, kind: "dropped", items: notThrown });
         for (const w of notThrown) loose.push({ w, from: id, tick, at: now.position, died: false });
@@ -597,10 +620,16 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
         const src = loose
           .filter((l) => !l.taken && l.w === w && l.tick <= c.tick && !(l.from === c.id && l.tick === c.tick))
           .sort((a, b) => dist(a.at, at0) - dist(b.at, at0))[0];
+        // a weapon a teammate bought and dropped for them in the same moment
+        const giver = src ? undefined : spends.find((x) => !x.used && x.id !== c.id && x.team === frameAt(c.id, c.tick)?.teamNumber && x.tick <= c.tick && c.tick - x.tick <= 2 * rate);
+        if (giver) {
+          giver.used = true;
+          events.push({ t: at(giver.tick), tick: giver.tick, event: "bought", by: name(giver.id), items: [short(w)], ...(giver.money !== undefined ? { money_after: giver.money } : {}), dropped_for: name(c.id), place: place(frameAt(giver.id, giver.tick)?.position) });
+        }
         // what a player has a moment after spawning was kept from the last round, not picked up
-        if (!src && c.tick - (ticksOf.get(c.id)?.[0] ?? 0) <= 2 * rate) continue;
+        if (!src && !giver && c.tick - (ticksOf.get(c.id)?.[0] ?? 0) <= 2 * rate) continue;
         if (src) src.taken = c.id;
-        events.push({ ...base, weapon: short(w), ...(src ? { from: name(src.from), ...(src.died ? { from_dead_player: true } : {}) } : {}), ...(c.out?.length ? { swapped_for: c.out.map(short) } : {}), place: place(at0) });
+        events.push({ ...base, weapon: short(w), ...(src ? { from: name(src.from), ...(src.died ? { from_dead_player: true } : {}) } : giver ? { from: name(giver.id) } : {}), ...(c.out?.length ? { swapped_for: c.out.map(short) } : {}), place: place(at0) });
       }
     } else events.push({ ...base, items: c.items.map(short), ...(c.money !== undefined ? { money_after: c.money } : {}), place: place(at0) });
   }

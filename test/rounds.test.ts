@@ -133,6 +133,58 @@ test("buying, a drop for a teammate, picking up a dead player's rifle", () => {
   ]);
 });
 
+test("armor sold back, a rifle bought straight for a teammate, a swap when the round's money comes in", () => {
+  const r: any = recapRound(
+    {
+      meta: { mapName: "de_test", mapScale: 1, fromTick: 0, toTick: 3000, tickRate: 64, roundFreezeEndTick: 64 },
+      playerPositions: {
+        // buys armor, sells it back, buys an AK that goes straight to B (it never shows in A's inventory)
+        a: { name: "A", frames: { 0: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 5000, armor: 0 }), 10: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 4000, armor: 100, hasHelmet: true }), 20: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 5000, armor: 0 }), 30: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 2300, armor: 0 }) } },
+        b: { name: "B", frames: { 0: fr(2, 5, { weapons: ["weapon_glock"], currentMoney: 800 }), 34: fr(2, 5, { weapons: ["weapon_glock", "weapon_ak47"], currentMoney: 800 }),
+          // after buy time: drops the glock for a deagle in the frame the round's money comes in
+          2000: fr(2, 5, { weapons: ["weapon_glock", "weapon_ak47"], currentMoney: 800 }), 2002: fr(2, 5, { weapons: ["weapon_deagle", "weapon_ak47"], currentMoney: 4050 }) } },
+        c: { name: "C", frames: { 0: fr(3, 5, { weapons: ["weapon_deagle"] }), 1000: fr(3, 5, { weapons: ["weapon_deagle"] }) } },
+      },
+      deadPlayerPositions: { c: { frames: { 1000: { position: P(5) } } } },
+      playerDeathEvents: {},
+      shots: { frames: {} },
+    },
+    undefined,
+  );
+  const ev = r.events.filter((e: any) => /bought|sold|weapon/.test(e.event)).map((e: any) => [e.event, e.by, e.items ?? e.weapon, e.from ?? e.dropped_for ?? null]);
+  assert.deepEqual(ev, [
+    ["bought", "A", ["helmet", "kevlar"], null],
+    ["sold back", "A", ["helmet", "kevlar"], null],
+    ["bought", "A", ["ak47"], "B"],
+    ["weapon picked up", "B", "ak47", "A"],
+    ["weapon picked up", "B", "deagle", "C"],
+  ]);
+});
+
+test("bomb picked up: the player holding it after, even when their hasC4 came on early", () => {
+  const c4 = (on: boolean) => ({ hasC4: on });
+  const r: any = recapRound(
+    {
+      meta: { mapName: "de_test", mapScale: 1, fromTick: 0, toTick: 400, tickRate: 64, roundFreezeEndTick: 0 },
+      playerPositions: {
+        // the dropper stands on the bomb, and their flag stays on a little after the pickup
+        t1: { name: "T One", frames: timeline(0, 100, (t) => fr(2, 0, c4(t < 10 || (t >= 17 && t <= 22)))) },
+        t2: { name: "T Two", frames: timeline(0, 100, (t) => fr(2, 50, c4(t >= 17))) },
+      },
+      droppedBombPositions: { frames: timeline(10, 20, () => ({ position: P(0) })) },
+      playerDeathEvents: {},
+      shots: { frames: {} },
+    },
+    undefined,
+  );
+  const bomb = r.events.filter((e: any) => /bomb/.test(e.event)).map((e: any) => [e.event, e.by]);
+  assert.deepEqual(bomb, [
+    ["spawned with the bomb", "T One"],
+    ["bomb dropped", "T One"],
+    ["bomb picked up", "T Two"],
+  ]);
+});
+
 test("the lineup shows what a player bought after freeze time", () => {
   const r: any = recapRound(
     {
