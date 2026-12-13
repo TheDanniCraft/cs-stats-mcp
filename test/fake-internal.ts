@@ -94,7 +94,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const p = url.pathname.replace(/^\/api/, "");
     const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
-    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|sessions\/|pmj\/|games\/[^/]+\/timelines\/)/.test(p);
+    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|sessions\/|pmj\/|games\/[^/]+\/(timelines\/|replay-url|your-match)|profile\/id\/[^/]+\/gear|profile\/[^/]+\/(quick-comparison|recent-games\/(?!5v5$|available-data-sources$)))/.test(p);
     if (needsLogin && !loggedIn) return send(401, "Unauthorized");
 
     if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
@@ -119,13 +119,15 @@ export async function startFakeInternal(): Promise<FakeInternal> {
         recentPartySizes: { one: 3, two: 10, five: 7 },
       });
     }
+    if (p === `/profile/${OTHER}/meta`) return send(200, { name: "Other Player", steam64Id: OTHER, leetifyUserId: "lu-2" });
     if (p === `/profile/${ME}/operations`) return send(200, { unearthed: { coin: "bronze", xp: 1500, posFriends: 7, posWorld: 217 } });
     if (p === "/profile/id/lu-1/crosshair" && url.searchParams.get("current") === "true") {
       return send(200, { steam64Id: ME, username: "Test Player", current: { shareCode: "CSGO-aaaaa-bbbbb-ccccc-ddddd-eeeee", style: "Static Cross", gap: 1, red: 0, green: 255, blue: 195, lastUsedAt: "2026-01-01T20:00:00.000Z" }, previous: [{ shareCode: "CSGO-zzzzz", style: "Classic", lastUsedAt: "2025-06-01T20:00:00.000Z", gap: -2 }] });
     }
-    if (p === `/profile/${ME}/recent-games/5v5`) {
+    if (p === `/profile/${ME}/recent-games/available-data-sources`) return send(200, { dataSources: { "5v5": 30, faceit: 12 } });
+    if (p === `/profile/${ME}/recent-games/5v5` || p === `/profile/${ME}/recent-games/faceit`) {
       return send(200, {
-        matchesPlayed: 30, winRate: 0.4666, kdRatio: 0.84, leetifyRating: -0.015, ctLeetifyRating: -0.01, tLeetifyRating: -0.02,
+        matchesPlayed: p.endsWith("faceit") ? 12 : 30, winRate: 0.4666, kdRatio: 0.84, leetifyRating: -0.015, ctLeetifyRating: -0.01, tLeetifyRating: -0.02,
         leetifyRatingCategories: { Traded: 2.44, "Mid-round K/D": -13.42 }, aimRating: 43.2505, utilityRating: 51.2, utilityQualityRating: 41, utilityQuantityRating: 63.9,
         kast: 0.68822, headshotKillPercentage: 36.95, accuracy: 16.63, accuracyEnemySpotted: 31.03, accuracyHead: 12.62, sprayAccuracy: 33.05, counterStrafingShotsGoodRatio: 67.27, preaim: 9.586, reactionTime: 603.94,
         flashbangThrown: 222, flashbangHitFoePerFlashbang: 0.6075, heThrown: 239, utilityOnDeathAvg: 350.79,
@@ -157,6 +159,9 @@ export async function startFakeInternal(): Promise<FakeInternal> {
         youVsYou: { aimRatingAverage: 40, utilityRatingAverage: 35, games: [g(GAME, 0.03, 60), g("g0", 0.01, 40)] },
       });
     }
+    if (p === "/profile/id/lu-1/gear") return send(200, { steam64Id: ME, username: "Test Player", current: [{ item: "AK-47 | Redline" }], history: [] });
+    if (p === "/profile/id/lu-2/gear") return send(403, "Forbidden");
+    if (p === `/games/${GAME}/replay-url`) return send(200, { replayUrl: "http://replay.example.invalid/730/1.dem.bz2" });
     if (p === "/myself") return send(200, { steam64Id: ME, steamNickname: "Test Player", email: "secret@example.invalid" });
     if (p === "/general-data") {
       const period = { gamesPlayed: 30, gamesWon: 18, gamesLost: 12, gamesTied: 0, winRate: 60, gamesTotals: { adr: 84.1 }, games: [{ gameId: GAME }] };

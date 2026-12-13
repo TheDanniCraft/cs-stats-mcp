@@ -58,7 +58,7 @@ const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_rec
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
   "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
-  "get_head_to_head", "get_match_vs_average", "get_sessions",
+  "get_head_to_head", "get_match_vs_average", "get_gear", "get_match_replay", "get_sessions",
 ];
 
 describe("turned off", () => {
@@ -197,6 +197,9 @@ describe("unofficial, no login", () => {
     assert.equal(f.crosshair_placement_deg, 9.6);
     assert.equal(f.best_stats[0].percentile, 0.94);
     assert.equal(f.maps.maps[0].win_rate_pct, 53.3);
+    assert.deepEqual(f.available_data_sources, { "5v5": 30, faceit: 12 });
+    assert.match(await callError(c, "get_recent_form", { data_source: "faceit" }), /logged-in users/);
+    assert.equal((await call(await connect("login"), "get_recent_form", { data_source: "FACEIT" })).matches, 12);
   });
 
   test("get_seasons: seasons without empty ranks, recent ranks", async () => {
@@ -389,6 +392,9 @@ describe("unofficial, with login", () => {
     assert.deepEqual(h2h.against, { matches: 4, won: 1, win_rate: 0.25 });
     assert.equal(h2h.gameIds, undefined);
     assert.match(await callError(c, "get_head_to_head", { player: ME }), /configured player/);
+    assert.deepEqual((await call(c, "get_gear")).current, [{ item: "AK-47 | Redline" }]);
+    assert.match(await callError(c, "get_gear", { player: OTHER }), /private/);
+    assert.equal((await call(c, "get_match_replay", { game_id: "g1" })).replay_url, "http://replay.example.invalid/730/1.dem.bz2");
     const m = await call(c, "get_match_vs_average", { game_id: "g1" });
     assert.equal(m.standouts[0].stat, "tradedDeathsSuccess");
     assert.equal(m.achievements[0].type, "utility_rating");

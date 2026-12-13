@@ -470,17 +470,30 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       title: "Get recent form",
       summary: "How the player played over their last 30 matches (of one kind): Leetify Rating and what it is made of (opening duels, trades, clutches, retakes, mid-round K/D…), aim and utility ratings, K/D, win rate, accuracy, reaction time, crosshair placement, counter-strafing, utility usage, the stats they are best at (with percentiles) and how their matches spread over aim/utility rating brackets. Also win rate and rating per map over the last 100 matches.",
       details:
-        'Covers the last 30 5v5 matches of all platforms. Units as named: *_pct are percentages (0-100), *_deg degrees, *_ms milliseconds; leetify_rating values are raw (show ×100 with a sign). "rating_categories" splits the Leetify Rating gained or lost by situation, in Leetify\'s units: compare signs and sizes. "best_stats": score and percentile (0.94 = better than 94% of players) vs. average. "*_rating_brackets": matches per 10-point bracket (0-10, 10-20, … 90-100). "benchmark" is the rank the averages are compared with. "maps" (last 100 matches): win_rate and Leetify Ratings per map.',
-      inputSchema: { player: h.player },
+        'data_source picks the kind of matches: "5v5" (default, all 5v5 platforms) works for everyone; other kinds (faceit, matchmaking, matchmaking_competitive, matchmaking_wingman, renown, 2v2…, see available_data_sources) need the server\'s Leetify login (LEETIFY_SESSION_TOKEN). Units as named: *_pct are percentages (0-100), *_deg degrees, *_ms milliseconds; leetify_rating values are raw (show ×100 with a sign). "rating_categories" splits the Leetify Rating gained or lost by situation, in Leetify\'s units: compare signs and sizes. "best_stats": score and percentile (0.94 = better than 94% of players) vs. average. "*_rating_brackets": matches per 10-point bracket (0-10, 10-20, … 90-100). "benchmark" is the rank the averages are compared with. "maps" (last 100 matches): win_rate and Leetify Ratings per map.',
+      inputSchema: {
+        player: h.player,
+        data_source: z.string().optional().describe('Kind of matches: "5v5" (default), or e.g. "faceit", "matchmaking", "matchmaking_competitive", "matchmaking_wingman", "renown", "2v2" (these need the server\'s Leetify login).'),
+      },
     },
-    async ({ player }) => {
+    async ({ player, data_source }) => {
       const id = await steam64(player);
-      const [f, maps] = await Promise.all([internal!.recentForm(id, "5v5"), internal!.recentMapStats(id).catch(() => null)]);
+      const source = data_source?.trim().toLowerCase() || "5v5";
+      if (source !== "5v5" && !internal!.hasSession) {
+        throw new LeetifyError(`Leetify only shows the form for "${source}" to logged-in users, and this server has no Leetify login (LEETIFY_SESSION_TOKEN). "5v5" works without login.`);
+      }
+      const [sources, f, maps] = await Promise.all([
+        internal!.recentSources(id).then((x) => x.dataSources ?? null).catch(() => null),
+        internal!.recentForm(id, source, source !== "5v5"),
+        internal!.recentMapStats(id).catch(() => null),
+      ]);
       const r2 = (v: unknown) => (typeof v === "number" ? Math.round(v * 100) / 100 : v ?? null);
       const r1 = (v: unknown) => (typeof v === "number" ? Math.round(v * 10) / 10 : v ?? null);
       const pct = (v: unknown) => (typeof v === "number" ? Math.round(v * 1000) / 10 : null);
       return {
         steam64_id: id,
+        data_source: source,
+        available_data_sources: sources,
         matches: f.matchesPlayed,
         win_rate_pct: pct(f.winRate),
         kd_ratio: f.kdRatio,
@@ -1194,6 +1207,44 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         },
         got_blinded: { total: bl.length, by_enemies: byEnemy.length, by_teammates: bl.length - byEnemy.length },
       };
+    },
+  );
+
+  tool(
+    "get_gear",
+    "login",
+    {
+      title: "Get gear",
+      summary: "A player's in-game gear as Leetify's profile page shows it to logged-in users: the current loadout and earlier items.",
+      details: "Passed on as Leetify returns it (current and history). Empty lists mean Leetify has no gear data for the player. Players who keep it private give an error.",
+      inputSchema: { player: h.player },
+    },
+    async ({ player }) => {
+      const id = await steam64(player);
+      const meta = await internal!.profileMeta(id);
+      if (!meta.leetifyUserId) throw new LeetifyError("This player has no Leetify account, so Leetify has no gear for them.");
+      const g = await internal!.gear(meta.leetifyUserId).catch((e) => {
+        if (e instanceof LeetifyError && e.status === 403) throw new LeetifyError("This player keeps their gear private on Leetify.");
+        throw e;
+      });
+      return { name: g.username ?? meta.name, steam64_id: id, current: g.current ?? [], history: g.history ?? [] };
+    },
+  );
+
+  tool(
+    "get_match_replay",
+    "login",
+    {
+      title: "Get match demo link",
+      summary: "The download link of a match's demo (the .dem.bz2 file on Valve's replay server), for watching it in CS2 or analysing it with demo tools.",
+      details: "Valve keeps matchmaking demos only for a few weeks; older links stop working. Leetify gives the link for matches the logged-in account can see (its own); others give an error.",
+      inputSchema: { game_id: gameId },
+    },
+    async ({ game_id }) => {
+      const id = game_id.trim();
+      const r = await internal!.replayUrl(id);
+      if (!r.replayUrl) throw new LeetifyError("Leetify has no demo link for this match.");
+      return { game_id: id, replay_url: r.replayUrl };
     },
   );
 

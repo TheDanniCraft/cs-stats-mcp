@@ -125,9 +125,17 @@ export class InternalClient {
     return this.get(`/profile/id/${encodeURIComponent(leetifyUserId)}/crosshair`, new URLSearchParams({ current: "true" }));
   }
 
-  /** Averages over the last 30 matches ("5v5": all 5v5 platforms): ratings, rating categories, aim and utility stats, best stats with percentiles. */
-  recentForm(steam64: string, source: string): Promise<Json> {
-    return this.get(`/profile/${steam64}/recent-games/${encodeURIComponent(source)}`);
+  /** Which kinds of matches recentForm has data for, with the match count of each. */
+  recentSources(steam64: string): Promise<{ dataSources: Record<string, number> }> {
+    return this.get(`/profile/${steam64}/recent-games/available-data-sources`);
+  }
+
+  /**
+   * Averages over the last 30 matches of one kind: ratings, rating categories, aim and utility stats, best stats with percentiles.
+   * "5v5" (all 5v5 platforms) works without login; Leetify only serves the other kinds (faceit, matchmaking…) to a logged-in session.
+   */
+  recentForm(steam64: string, source: string, login: boolean): Promise<Json> {
+    return this.get(`/profile/${steam64}/recent-games/${encodeURIComponent(source)}`, undefined, login);
   }
 
   /** Win rate and Leetify Rating per map (CT and T) over the last 100 matches. */
@@ -277,6 +285,16 @@ export class InternalClient {
   /** Matches the account played with and against another player, and how many it won. */
   headToHead(steam64: string): Promise<Json> {
     return this.get(`/profile/${steam64}/quick-comparison`, undefined, true);
+  }
+
+  /** A player's in-game gear (inventory loadout) as Leetify shows it to logged-in users; 403 when the player keeps it private. */
+  gear(leetifyUserId: string): Promise<Json> {
+    return this.get(`/profile/id/${encodeURIComponent(leetifyUserId)}/gear`, undefined, true);
+  }
+
+  /** Download link of a match's demo (Valve's replay server), for matches the account can see. */
+  replayUrl(gameId: string): Promise<{ replayUrl?: string }> {
+    return this.get(`/games/${encodeURIComponent(gameId)}/replay-url`, undefined, true);
   }
 
   /** The account's own view of one of its matches: standout stats vs. its average, achievements, and its last 30 matches for comparison. */
