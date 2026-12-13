@@ -33,7 +33,7 @@ Fights and numbers
 - Only 16-19% of deaths are traded (the killer dies within 5 s), half of the trades within about 2 s. An untraded death is the normal case.
 - Team kills: about 3 per 100 rounds below 20k, 1.5-2 at 20k+. Team damage is 2-3% of all damage events.
 Grenades
-- Flashes, at every rating: about 40% blind an enemy for 1.5 s or more, about a third also blind a teammate for 1 s or more, a fifth blind nobody. A team flash or a flash that blinds nobody is everyday.
+- Flashes, at every rating: about 40% blind an enemy for 1.5 s or more, about a third also blind a teammate for 1 s or more, a fifth blind nobody. A team flash or a flash that blinds nobody is everyday, and a flash that blinds nobody can still have done its job: thrown to get past an angle where someone might stand, or to clear a spot that turned out to be empty.
 - An HE does 6-8 damage to enemies on average, a molotov 4-5: grenades mostly deny space or soften, kills by them are rare (about 2 per 100 rounds).
 - Dying with grenades: in the first fight of a side (3 s or less after their side's first contact) 75-83% of the dead still hold a grenade, at every rating; later in the round about 60%. A death with grenades says little by itself; look at how much time the player had and what was happening (standing on a site during an execute vs picked off at the first corner).
 - Executes: in full-buy T rounds with a plant, the Ts alive at the plant who had grenades but threw none before it are 5-10% at 15k+ and 13-18% below. Smokes are often kept for after the plant: 24-34% of bought smokes are still unthrown at the plant, at every rating. Ts who die after the plant still hold grenades less often at 25k+ (28-31%) than below (39-48%).
