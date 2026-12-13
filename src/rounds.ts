@@ -1,28 +1,11 @@
 /**
- * Round recaps from the round timelines of Leetify's 2D replay viewer: where every
- * player was (as CS2 callouts), the kills, the grenades with their thrower, and the bomb.
+ * Round recaps from the round timelines of Leetify's 2D replay viewer: where every player was and
+ * where they were looking (as CS2 callouts), their shooting, the kills, the grenades with their
+ * thrower, and the bomb.
  */
 import { type Hull, placeName } from "./callouts.js";
 import type { Json } from "./internal.js";
-
-/**
- * Valve's radar overview origins (resource/overviews/<map>.txt: pos_x, pos_y). Leetify's 2D viewer
- * sends positions in radar pixels (world = pixel × scale + origin, y inverted); the scale comes
- * with the data. Each map is checked against its spawns at run time (see spawnsMatch), so a wrong
- * or outdated origin turns the callouts off instead of naming wrong places.
- */
-export const RADAR_ORIGINS: Record<string, [number, number]> = {
-  de_ancient: [-2953, 2164],
-  de_anubis: [-2796, 3328],
-  de_cache: [-2000, 3250],
-  de_dust2: [-2476, 3239],
-  de_inferno: [-2087, 3870],
-  de_mirage: [-3230, 1713],
-  de_nuke: [-3453, 2887],
-  de_overpass: [-4831, 1781],
-  de_train: [-2308, 2078],
-  de_vertigo: [-3168, 1762],
-};
+import { calibrate, lookingToward, toWorld as worldOf, volumeAt, volumes } from "./radar.js";
 
 /** CS2 round end reasons as the 2D viewer numbers them. */
 const WIN_REASONS: Record<number, string> = {
@@ -88,12 +71,17 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   const start = m.roundFreezeEndTick ?? 0;
   const at = (tick: number) => r1((tick - start) / rate);
 
-  const origin = RADAR_ORIGINS[map];
-  const scale = m.mapScale ? 1 / m.mapScale : null;
-  const toWorld = (p: Pos) => ({ x: p[0] * scale! + origin[0], y: origin[1] - p[1] * scale!, z: p[2] });
-  let hulls = origin && scale && opts.hulls?.length ? opts.hulls : null;
-  if (hulls && !spawnsMatch(data, (p) => placeName(hulls!, toWorld(p)))) hulls = null;
-  const place = (p: Pos | undefined) => (p && hulls ? placeName(hulls, toWorld(p)) : null);
+  // Radar pixels to world coordinates, worked out from the positions and the callout volumes (see radar.ts).
+  const cal = opts.hulls?.length ? calibrate(opts.hulls, data) : null;
+  const hulls = cal ? opts.hulls! : null;
+  const vols = hulls ? volumes(hulls) : [];
+  const place = (p: Pos | undefined) => (p && hulls ? placeName(hulls, worldOf(cal!, p)) : null);
+  /** The places a player at this frame is looking toward, nearer first (empty when unknown). */
+  const toward = (p: Pos | undefined, yaw: number | undefined): string[] => {
+    if (!p || !hulls || typeof yaw !== "number") return [];
+    const w = worldOf(cal!, p);
+    return lookingToward(vols, w, yaw, volumeAt(vols, w.x, w.y, w.z) ?? place(p));
+  };
 
   const players: Record<string, Json> = data.playerPositions ?? {};
   const name = (id: string | null | undefined) => (id ? (players[id]?.name ?? null) : null);
@@ -112,12 +100,33 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     }
     return players[id].frames[ts[lo]];
   };
+  const lastTick = (id: string) => {
+    const ts = ticksOf.get(id);
+    return ts?.length ? ts[ts.length - 1] : -Infinity;
+  };
   const deathPos = (id: string): Pos | undefined => {
     const f = data.deadPlayerPositions?.[id]?.frames;
     return f ? (Object.values(f)[0] as Json)?.position : undefined;
   };
   const only = opts.player;
   const deaths = Object.values<Json>(data.playerDeathEvents ?? {});
+
+  // Every shot belongs to the player standing where it was fired (the viewer sends shots without a shooter); knife swings and throws are left out.
+  const shots: { tick: number; by: string; position: Pos; yaw: number }[] = [];
+  for (const [tick, f] of Object.entries<Json>(data.shots?.frames ?? {})) {
+    for (const shot of f.shots ?? []) {
+      let by: string | null = null;
+      let best = Infinity;
+      for (const id of Object.keys(players)) {
+        const pf = frameAt(id, num(tick));
+        if (!pf || data.deadPlayerPositions?.[id] && num(tick) > lastTick(id)) continue;
+        const d = Math.hypot(pf.position[0] - shot.position[0], pf.position[1] - shot.position[1]);
+        if (d < best) [best, by] = [d, id];
+      }
+      if (by && isGun(frameAt(by, num(tick))?.weapon)) shots.push({ tick: num(tick), by, position: shot.position, yaw: shot.yaw });
+    }
+  }
+  shots.sort((a, b) => a.tick - b.tick);
 
   // Players: equipment when the round went live, the path through the map, how it ended.
   const lineup = Object.entries(players)
@@ -126,13 +135,16 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       const ts = ticksOf.get(id) ?? [];
       const live = frameAt(id, start) ?? {};
       const last = p.frames[ts[ts.length - 1]] ?? {};
-      const path: { from_s: number; to_s: number; place: string }[] = [];
+      const path: { from_s: number; to_s: number; place: string; views: Record<string, number> }[] = [];
       if (hulls) {
         for (let t = Math.max(start, ts[0] ?? start); t <= (ts[ts.length - 1] ?? start); t += rate) {
-          const where = place(frameAt(id, t)?.position) ?? "unknown";
-          const seg = path[path.length - 1];
+          const f = frameAt(id, t);
+          const where = place(f?.position) ?? "unknown";
+          let seg = path[path.length - 1];
           if (seg?.place === where) seg.to_s = at(t);
-          else path.push({ from_s: at(t), to_s: at(t), place: where });
+          else path.push((seg = { from_s: at(t), to_s: at(t), place: where, views: {} }));
+          const view = toward(f?.position, f?.yaw)[0];
+          if (view) seg.views[view] = (seg.views[view] ?? 0) + 1;
         }
       }
       const died = data.deadPlayerPositions?.[id];
@@ -149,7 +161,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
         kills: deaths.filter((e) => e.attackerSteam64Id === id && e.attackerTeamNumber !== e.victimTeamNumber).length,
         survived: !died,
         health_at_end: died ? 0 : (last.health ?? null),
-        ...(hulls ? { path } : {}),
+        shots: shots.filter((x) => x.by === id).length,
+        ...(hulls ? { path: path.map(({ views, ...seg }) => ({ ...seg, ...watching(views) })) } : {}),
       };
     });
 
@@ -175,6 +188,38 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       ...(e.attackerBlind ? { attacker_blind: true } : {}),
       ...(e.assisterSteam64Id ? { assist: e.assisterName ?? name(e.assisterSteam64Id), flash_assist: !!e.assistedFlash } : {}),
     });
+  }
+
+  // Shooting: a player's shots with less than a second between them form one burst.
+  const bursts = new Map<string, (typeof shots)[]>();
+  for (const x of shots) {
+    if (only && x.by !== only) continue;
+    const list = bursts.get(x.by) ?? [];
+    const cur = list[list.length - 1];
+    if (cur && x.tick - cur[cur.length - 1].tick <= rate) cur.push(x);
+    else list.push([x]);
+    bursts.set(x.by, list);
+  }
+  for (const [id, list] of bursts) {
+    for (const b of list) {
+      const first = b[0];
+      const lastShot = b[b.length - 1];
+      const f = frameAt(id, first.tick);
+      const kills = deaths.filter((e) => e.attackerSteam64Id === id && e.startTick >= first.tick && e.startTick <= lastShot.tick + rate / 2).length;
+      events.push({
+        t: at(first.tick),
+        tick: first.tick,
+        event: "shooting",
+        by: name(id),
+        side: side(f?.teamNumber),
+        weapon: f?.weapon ? short(f.weapon) : null,
+        shots: b.length,
+        ...(b.length > 1 ? { until_s: at(lastShot.tick) } : {}),
+        place: place(first.position),
+        ...(hulls ? { toward: toward(first.position, first.yaw) } : {}),
+        ...(kills ? { kills } : {}),
+      });
+    }
   }
 
   const thrown = projectiles(data, frameAt, Object.keys(players));
@@ -217,7 +262,11 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
 
   return {
     map,
-    callouts: hulls ? "CS2 place names" : origin ? "not available (callout data missing or did not match this map version)" : "not available for this map",
+    callouts: hulls
+      ? "CS2 place names; the radar position was worked out from the players' positions, and 'toward'/'watching' (where a player looked) ignore smaller walls and boxes, so they are approximate"
+      : opts.hulls?.length
+        ? "not available (the positions did not fit this map's callout data, e.g. a newer map version)"
+        : "not available for this map (no callout data, e.g. a community map)",
     players: lineup,
     events,
   };
@@ -230,21 +279,21 @@ function fireArea(g: Json): Json | null {
   return first ? { startTick: ticks[0], endTick: ticks[ticks.length - 1], position: first, teamNumber: g.teamNumber } : null;
 }
 
+/** Where a player looked during a path segment: the places they faced for 2 seconds or more, longest first. */
+function watching(views: Record<string, number>): { watching?: { toward: string; s: number }[] } {
+  const list = Object.entries(views)
+    .filter(([, s]) => s >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([toward, s]) => ({ toward, s }));
+  return list.length ? { watching: list } : {};
+}
+
+/** The viewer's shots include knife swings and grenade throws; only gunfire counts as shooting. */
+const isGun = (w: string | undefined) => !!w && !/knife|bayonet|grenade|flashbang|molotov|decoy|c4/.test(w);
+
 /** "weapon_ak47" → "ak47". */
 const short = (w: string) => w.replace(/^weapon_/, "");
-
-/** True when most T players start the round in a place named T Spawn: the check that the radar origin is right. */
-function spawnsMatch(data: Json, placeOf: (p: Pos) => string | null): boolean {
-  const starts = Object.values<Json>(data.playerPositions ?? {})
-    .map((p) => {
-      const first = Object.keys(p.frames ?? {}).map(num).sort((a, b) => a - b)[0];
-      return p.frames?.[first];
-    })
-    .filter((f) => f?.teamNumber === 2);
-  if (!starts.length) return true;
-  const ok = starts.filter((f) => /^T Spawn/.test(placeOf(f.position) ?? "")).length;
-  return ok * 2 >= starts.length;
-}
 
 interface Thrown {
   thrower: string | null;
@@ -255,7 +304,7 @@ interface Thrown {
   used?: boolean;
 }
 
-/** Every grenade flight of the round, with the teammate standing where it started (its thrower). */
+/** Every grenade flight of the round, with the teammate standing nearest to where it started (its thrower). */
 function projectiles(data: Json, frameAt: (id: string, tick: number) => Json | undefined, ids: string[]): Thrown[] {
   return Object.values<Json>(data.grenadeProjectilePositions ?? {}).flatMap((g) => {
     const ticks = Object.keys(g.frames ?? {}).map(num).sort((a, b) => a - b);
@@ -269,7 +318,7 @@ function projectiles(data: Json, frameAt: (id: string, tick: number) => Json | u
       const d = Math.hypot(f.position[0] - start[0], f.position[1] - start[1]);
       if (d < best) [best, thrower] = [d, id];
     }
-    return [{ thrower: best < 15 ? thrower : null, start, end: g.frames[ticks[ticks.length - 1]].position, endTick: ticks[ticks.length - 1], team: g.teamNumber }];
+    return [{ thrower, start, end: g.frames[ticks[ticks.length - 1]].position, endTick: ticks[ticks.length - 1], team: g.teamNumber }];
   });
 }
 

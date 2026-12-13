@@ -177,14 +177,18 @@ describe("unofficial, no login", () => {
       { round: 2, winner: "CT", reason: "Ts eliminated", score_after: { CT: 1, T: 1 }, duration_s: 18 },
     ]);
     const r = await call(c, "get_round_recap", { game_id: "g1", round: 1 });
-    assert.equal(r.callouts, "CS2 place names");
+    assert.match(r.callouts, /^CS2 place names; the radar position was worked out/);
     const me = r.players.find((p: { steam64Id: string }) => p.steam64Id === ME);
-    assert.deepEqual(me.path, [{ from_s: 0, to_s: 2, place: "T Spawn" }, { from_s: 3, to_s: 8, place: "Ramp" }]);
-    assert.deepEqual([me.side, me.money_after_buy, me.weapons, me.bomb, me.kills, me.survived], ["T", 50, ["glock"], true, 1, true]);
+    assert.deepEqual(me.path, [
+      { from_s: 0, to_s: 2, place: "T Spawn", watching: [{ toward: "Ramp", s: 3 }] },
+      { from_s: 3, to_s: 8, place: "Ramp", watching: [{ toward: "T Spawn", s: 5 }] },
+    ]);
+    assert.deepEqual([me.side, me.money_after_buy, me.weapons, me.bomb, me.kills, me.survived, me.shots], ["T", 50, ["glock"], true, 1, true, 2]);
     const other = r.players.find((p: { steam64Id: string }) => p.steam64Id === OTHER);
-    assert.deepEqual([other.side, other.defuse_kit, other.kills, other.survived], ["CT", true, 0, false]);
+    assert.deepEqual([other.side, other.defuse_kit, other.kills, other.survived, other.shots], ["CT", true, 0, false, 0]);
     assert.deepEqual(r.events, [
       { t: 1.9, event: "smoke", side: "T", thrower: "Test Player", thrown_from: "T Spawn", landed_at: "Ramp", lasted_s: 18 },
+      { t: 3.9, event: "shooting", by: "Test Player", side: "T", weapon: "ak47", shots: 2, until_s: 4.3, place: "Ramp", toward: ["T Spawn"], kills: 1 },
       { t: 4.3, event: "kill", attacker: "Test Player", attacker_side: "T", attacker_place: "Ramp", victim: "Other Player", victim_side: "CT", victim_place: "Ramp", weapon: "ak47", headshot: true, through_smoke: true },
       { t: 7.4, event: "bomb planted", by: "Test Player", place: "Ramp" },
       { t: 16.8, event: "bomb exploded" },
@@ -201,7 +205,9 @@ describe("unofficial, no login", () => {
     const r = await call(c, "get_round_recap", { game_id: "g1", round: 1 });
     assert.match(r.callouts, /not available/);
     assert.equal(r.players[0].path, undefined);
-    assert.equal(r.events[1].attacker_place, null);
+    const kill = r.events.find((e: { event: string }) => e.event === "kill");
+    assert.equal(kill.attacker_place, null);
+    assert.equal(r.events.find((e: { event: string }) => e.event === "shooting").toward, undefined);
   });
 
   test("get_match_rating_breakdown and get_match_duels", async () => {

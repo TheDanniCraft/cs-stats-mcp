@@ -90,8 +90,8 @@ const frame = (team: number, x: number, o: Record<string, unknown> = {}) => ({ t
 const viewerRound = {
   meta: { mapName: "de_nuke", mapScale: 1 / 7, fromTick: 0, toTick: 640, tickRate: 64, roundFreezeEndTick: 64, roundNumber: 1 },
   playerPositions: {
-    [ME]: { name: "Test Player", steam64Id: ME, frames: { 0: frame(2, 10, { hasC4: true }), 64: frame(2, 10, { hasC4: true, currentMoney: 50 }), 160: frame(2, 150, { hasC4: true }), 320: frame(2, 150) } },
-    [OTHER]: { name: "Other Player", steam64Id: OTHER, frames: { 0: frame(3, 150), 64: frame(3, 150, { hasDefuser: true }), 200: frame(3, 150) } },
+    [ME]: { name: "Test Player", steam64Id: ME, frames: { 0: frame(2, 10, { hasC4: true, yaw: 0 }), 64: frame(2, 10, { hasC4: true, currentMoney: 50, yaw: 0 }), 160: frame(2, 150, { hasC4: true, yaw: 180, weapon: "weapon_ak47" }), 320: frame(2, 150) } },
+    [OTHER]: { name: "Other Player", steam64Id: OTHER, frames: { 0: frame(3, 150), 64: frame(3, 150, { hasDefuser: true }), 100: frame(3, 152, { hasDefuser: true, weapon: "weapon_knife" }), 200: frame(3, 152) } },
   },
   deadPlayerPositions: { [OTHER]: { name: "Other Player", steam64Id: OTHER, frames: { 200: { position: pos(150), teamNumber: 3 } } } },
   playerDeathEvents: { e1: { attackerSteam64Id: ME, attackerName: "Test Player", attackerTeamNumber: 2, victimSteam64Id: OTHER, victimName: "Other Player", victimTeamNumber: 3, startTick: 200, weapon: "weapon_ak47", headshot: true, thruSmoke: true, penetrated: 0 } },
@@ -100,6 +100,8 @@ const viewerRound = {
   detonatedFlashbangsPositions: {},
   detonatedHePositions: {},
   detonatedInfernoPositions: {},
+  // two rifle shots by ME (yaw 180 = west, toward T Spawn) and a knife swing by OTHER, which is not shooting
+  shots: { frames: { 100: { shots: [{ yaw: 90, position: pos(152) }] }, 190: { shots: [{ yaw: 180, position: pos(150) }] }, 200: { shots: [{ yaw: 180, position: pos(150) }] } } },
   plantedBombPosition: { position: pos(150), frames: { 300: { isPlanted: true, hasExploded: false, isBeingDefused: false }, 600: { isPlanted: true, hasExploded: true, isBeingDefused: false } } },
 };
 
@@ -279,7 +281,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (url.pathname === "/callouts.json") {
       // boxes along x (y and z: ±1000): BombsiteA around 0, Lobby around 100, Outside 250-350
       const box = (name: string, lo: number, hi: number) => ({ name, planes: [[1, 0, 0, hi], [-1, 0, 0, -lo], [0, 1, 0, 1000], [0, -1, 0, 1000], [0, 0, 1, 1000], [0, 0, -1, 1000]] });
-      // TSpawn and Ramp for the 2D replay round below (radar x 0-100 and 100-200 at Nuke's radar origin and scale 7)
+      // TSpawn and Ramp for the 2D replay round above (its radar origin is worked out from the T start in TSpawn)
       return send(200, { de_nuke: [box("BombsiteA", -10, 10), box("Lobby", 90, 110), box("Outside", 250, 290), box("TSpawn", -3453, -2753), box("Ramp", -2753, -2053)] });
     }
     if (p === "/clubs") return send(200, { clubs: [{ id: CLUB, name: "Test Club", tag: "TC", inviteLinkHash: "secret", avgLeetifyRating: 0.012, winRate: 0.6, members: [{ steam64Id: ME }, { steam64Id: OTHER }] }] });
