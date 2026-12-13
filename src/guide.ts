@@ -14,8 +14,19 @@ export const ROUND_GUIDE = `How to read a round recap:
 - Places are CS2 callouts; near a border one can be off. "watching"/"toward" follow the view direction in 2D and ignore smaller walls, so they show the direction, not that the player could see someone.
 - Tell what the data shows and say where it has gaps; don't fill them with guessed intentions. When the player remembers a round differently, their memory of intentions wins; check the facts (positions, times, damage) against it.`;
 
-/** Where the patterns come from (filled in from the measured sample). */
-export const PATTERNS_SAMPLE = "matchmaking rounds";
+/** Where the patterns come from. */
+export const PATTERNS_SAMPLE = "897 rounds of 41 Premier matchmaking matches (Leetify 2D replays, December 2026, lobbies around 12,000-14,000 Premier rating)";
 
-/** Example patterns measured across many rounds: averages to compare against, not rules. */
-export const ROUND_PATTERNS = `Example patterns (work in progress; averages to compare a match against, not rules).`;
+/**
+ * Example patterns measured with get_round_recap's own logic across many rounds, both teams: what usually happens,
+ * to compare a match against. Deliberately no rules: the assistant draws its own conclusions from the round's data.
+ */
+export const ROUND_PATTERNS = `Example patterns from ${PATTERNS_SAMPLE}, both teams counted. They are averages to compare a match against, not rules: a round can go against them for good reasons, and several measure what goes along with winning, not what causes it. Draw your own conclusions from the round's data.
+- The first kill: the side that gets it wins 69% of rounds. When the first death is traded, that side still wins 43%; untraded, 27%. Only 16% of all deaths are traded.
+- Buys (by the lineups: full = 4+ rifles and 4+ armor; eco = at most 1 primary weapon and 2 armor; force = in between): full against force wins 61%, full against eco 81%, force against eco 89%; equal buys about 50%. An eco still wins about 1 round in 7.
+- After the plant the Ts win 79%. By players alive at the plant (Ts minus CTs): -1 34%, even 64%, +1 87%, +2 97%. A retake is mostly decided by numbers: teams with a defuse kit won 20% of retakes, without 22%; a missing kit decided 3 of 897 rounds. Many defuses are let go (76 of 203 attempts): taps to bait or check, or the CT gave up.
+- Grenades: 47% of deaths happen with a bought grenade not thrown (most often a flashbang, then smoke and HE). In full buys, sides that threw 70% or more of their grenades won 69%, the others 52% (partly because sides that live longer throw more). Full against full, Ts with 0-2 grenades before the plant won 31%, 3-5 44%, 6 or more 58%.
+- Flashes: of 2,922 flashes, 37% blinded an enemy for 1.5 s or more, 15% only teammates, 21% nobody. An enemy blinded 1.5 s or more dies within 3 s in 8% of cases (any player in any 3 s: about 5%), and gets a kill themselves in 6%: most flashes that blind an enemy lead to no kill either way.
+- The AWP: in full against full, a side with an AWP against one without won 55%.
+- The first death happens in the same few places per map and side (e.g. on Anubis CTs in Middle and on Bridge, Ts on Bridge and in Canal; Mirage Ts at Top of Mid; Nuke both sides Outside): a first death in such a place is the usual fight of that map, several in a row there are worth a look.
+- 6% of kills go through a smoke.`;
