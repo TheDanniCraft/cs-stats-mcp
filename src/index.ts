@@ -57,7 +57,7 @@ function buildServer(config: Config, clientKey?: string): McpServer {
     defaultPlayer: config.defaultPlayer,
     allowOtherPlayers: config.allowOtherPlayers,
     internal: config.unofficial
-      ? new InternalClient({ baseUrl: config.internalBaseUrl, timeoutMs: config.timeoutMs, cacheTtlMs: config.cacheTtlMs, sessionToken: config.sessionToken, calloutsUrl: config.calloutsUrl, navMeshUrl: config.navMeshUrl })
+      ? new InternalClient({ baseUrl: config.internalBaseUrl, timeoutMs: config.timeoutMs, cacheTtlMs: config.cacheTtlMs, sessionToken: config.sessionToken, calloutsUrl: config.calloutsUrl, mapDataUrl: config.mapDataUrl, navMeshUrl: config.navMeshUrl })
       : undefined,
   });
   return server;

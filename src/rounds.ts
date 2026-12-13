@@ -6,6 +6,7 @@
 import { type Hull, placeName } from "./callouts.js";
 import type { Json } from "./internal.js";
 import type { NavMesh } from "./navmesh.js";
+import type { RadarData } from "./radar.js";
 import { calibrate, lookingToward, toWorld as worldOf, volumeAt, volumes } from "./radar.js";
 
 /** CS2 round end reasons as the 2D viewer numbers them. */
@@ -63,6 +64,8 @@ export interface RecapOptions {
   hulls?: Hull[] | null;
   /** The map's navigation mesh, when available: pins the radar origin down to a few units. */
   nav?: NavMesh | null;
+  /** Valve's radar data of the map, when available: gives the radar origin exactly. */
+  radar?: RadarData | null;
 }
 
 /** A readable recap of one round from its 2D viewer timeline. `roundMeta` is the round's entry in the meta file. */
@@ -75,7 +78,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   const at = (tick: number) => r1((tick - start) / rate);
 
   // Radar pixels to world coordinates, worked out from the positions and the callout volumes (see radar.ts).
-  const cal = opts.hulls?.length ? calibrate(opts.hulls, data, opts.nav) : null;
+  const cal = opts.hulls?.length ? calibrate(opts.hulls, data, opts.nav, opts.radar) : null;
   const hulls = cal ? opts.hulls! : null;
   const vols = hulls ? volumes(hulls) : [];
   const place = (p: Pos | undefined) => (p && hulls ? placeName(hulls, worldOf(cal!, p)) : null);
@@ -280,7 +283,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   return {
     map,
     callouts: hulls
-      ? `CS2 place names; the radar position was worked out from the players' positions and the map's ${cal!.method === "navigation mesh" ? "navigation mesh (to a few units)" : "callout volumes only (to some tens of units: place names near a border can be off)"}; 'toward'/'watching' (where a player looked) ignore smaller walls and boxes, so they are approximate`
+      ? `CS2 place names; ${cal!.method === "official radar data" ? "positions converted with Valve's radar data of the map" : `the radar position was worked out from the players' positions and the map's ${cal!.method === "navigation mesh" ? "navigation mesh (to a few units)" : "callout volumes only (to some tens of units: place names near a border can be off)"}`}; 'toward'/'watching' (where a player looked) ignore smaller walls and boxes, so they are approximate`
       : opts.hulls?.length
         ? "not available (the positions did not fit this map's callout data, e.g. a newer map version)"
         : "not available for this map (no callout data, e.g. a community map)",

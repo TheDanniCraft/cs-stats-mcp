@@ -2,10 +2,10 @@
  * From Leetify's 2D viewer to CS2 world coordinates, worked out from the data itself.
  *
  * The viewer sends positions in radar pixels: world x = px × scale + origin x, world y = origin y − py × scale.
- * The scale comes with the data, the origin does not. It is found by laying the players' positions over the
- * map's callout volumes: first the round-start positions over the spawn volumes, then a search around that
- * guess for the origin that puts the most positions inside (or closest to) a callout volume. This works for
- * every map that has callout data, community maps included, without a table of map origins.
+ * The scale comes with the data, the origin does not. Valve's radar data of the map (as awpy-data publishes it)
+ * gives it exactly. For maps without that data it is worked out: the players' positions are laid over the map's
+ * callout volumes, first the round-start positions over the spawn volumes, then a search around that guess for
+ * the origin that puts the most positions inside (or closest to) a callout volume, refined on the navigation mesh.
  */
 import type { Hull, Point } from "./callouts.js";
 import { pretty } from "./callouts.js";
@@ -101,10 +101,17 @@ export interface Calibration {
   scale: number;
   /** Mean distance (game units) of the sampled positions from the nearest callout volume. */
   fit: number;
-  /** What pinned the origin down: the navigation mesh (to a few units) or only the callout volumes (to some tens of units). */
-  method: "navigation mesh" | "callout volumes";
+  /** What pinned the origin down: Valve's radar data of the map (exact), the navigation mesh (to a few units) or only the callout volumes (to some tens of units). */
+  method: "official radar data" | "navigation mesh" | "callout volumes";
   /** With the navigation mesh: the share of sampled positions standing on its floor. */
   on_floor?: number;
+}
+
+/** Valve's radar overview of a map (resource/overviews/<map>.txt): world position of the radar's top left corner and units per pixel. */
+export interface RadarData {
+  pos_x: number;
+  pos_y: number;
+  scale: number;
 }
 
 const CAP = 150;
@@ -123,11 +130,13 @@ const MIN_ON_FLOOR = 0.6;
  * With the map's navigation mesh the result is refined: players stand on its floor, at its height, which
  * allows only a few units of play.
  */
-export function calibrate(hulls: Hull[], data: Json, nav?: NavMesh | null): Calibration | null {
+export function calibrate(hulls: Hull[], data: Json, nav?: NavMesh | null, official?: RadarData | null): Calibration | null {
   const meta = data.meta ?? {};
   if (!meta.mapScale) return null;
   const scale = 1 / meta.mapScale;
-  const key = `${meta.mapName}@${scale}${nav ? "+nav" : ""}`;
+  // Valve's radar data only counts when its scale is the one Leetify used (same map version).
+  const radar = official && Number.isFinite(official.pos_x) && Number.isFinite(official.pos_y) && Math.abs(official.scale - scale) <= scale * 0.001 ? official : null;
+  const key = `${meta.mapName}@${scale}${radar ? `@${radar.pos_x},${radar.pos_y}` : ""}${nav ? "+nav" : ""}`;
   if (calibrations.has(key)) return calibrations.get(key)!;
   const vols = volumes(hulls);
   const starts: Record<number, Pos[]> = { 2: [], 3: [] };
@@ -162,6 +171,15 @@ export function calibrate(hulls: Hull[], data: Json, nav?: NavMesh | null): Cali
     for (const [x, y, z] of pts) s += distance(vols, x * scale + ox, oy - y * scale, z, CAP);
     return s;
   };
+  // Valve's own radar origin is exact (Leetify converts with it); it only has to fit the callout volumes.
+  if (radar) {
+    const fit = cost(radar.pos_x, radar.pos_y) / pts.length;
+    if (fit <= MAX_FIT) {
+      const result: Calibration = { origin: [radar.pos_x, radar.pos_y], scale, fit: Math.round(fit * 10) / 10, method: "official radar data" };
+      calibrations.set(key, result);
+      return result;
+    }
+  }
   let best: { o: [number, number]; c: number } | null = null;
   for (const g of guesses) {
     let o = g;

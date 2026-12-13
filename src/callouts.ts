@@ -6,8 +6,13 @@
  * them: it downloads the file on first use and keeps it for a day.
  */
 
+import type { RadarData } from "./radar.js";
+
 /** Default source of the callout volumes: the newest awpy-data release. */
 export const CALLOUTS_URL = "https://github.com/pnxenopoulos/awpy-data/releases/latest/download/callouts.json";
+
+/** Default source of Valve's radar data per map (origin and scale of the radar overview): the newest awpy-data release. */
+export const MAP_DATA_URL = "https://github.com/pnxenopoulos/awpy-data/releases/latest/download/map_data.json";
 
 /** A callout volume: a point is inside when n·p <= d holds for every face plane [nx, ny, nz, d]. */
 export interface Hull {
@@ -59,5 +64,14 @@ export async function fetchCallouts(url: string, timeoutMs: number): Promise<Cal
   if (!res.ok) throw new Error(`Callout data not available (HTTP ${res.status}).`);
   const data = (await res.json()) as CalloutData;
   if (!data || typeof data !== "object") throw new Error("Callout data has an unexpected format.");
+  return data;
+}
+
+/** Downloads Valve's radar data of all maps ({ de_ancient: { pos_x, pos_y, scale, … } }, a few KB). */
+export async function fetchMapData(url: string, timeoutMs: number): Promise<Record<string, RadarData>> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`Map data not available (HTTP ${res.status}).`);
+  const data = (await res.json()) as Record<string, RadarData>;
+  if (!data || typeof data !== "object") throw new Error("Map data has an unexpected format.");
   return data;
 }

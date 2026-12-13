@@ -8,7 +8,8 @@
  * a logged-in leetify.com session; they always read that account's own data.
  */
 import { createHash } from "node:crypto";
-import { type CalloutData, fetchCallouts } from "./callouts.js";
+import { type CalloutData, fetchCallouts, fetchMapData } from "./callouts.js";
+import type { RadarData } from "./radar.js";
 import { fetchNavMesh, type NavMesh } from "./navmesh.js";
 import { cached, LeetifyError } from "./leetify.js";
 
@@ -24,6 +25,8 @@ export interface InternalOptions {
   sessionToken?: string;
   /** Where the CS2 callout volumes come from (see callouts.ts); empty turns callouts off. */
   calloutsUrl?: string;
+  /** Where Valve's radar data per map comes from (see callouts.ts); empty turns it off. */
+  mapDataUrl?: string;
   /** Where the CS2 navigation meshes come from (see navmesh.ts); empty turns them off. */
   navMeshUrl?: string;
 }
@@ -43,6 +46,14 @@ export class InternalClient {
 
   get hasSession(): boolean {
     return !!this.opts.sessionToken;
+  }
+
+  /** Valve's radar data (origin, scale) of one map (not Leetify data; cached for a day). Null when turned off, unavailable or unknown. */
+  async radarData(map: string): Promise<RadarData | null> {
+    const url = this.opts.mapDataUrl;
+    if (!url) return null;
+    const all = await cached(`mapdata:${url}`, DAY, () => fetchMapData(url, Math.max(this.opts.timeoutMs, 15000))).catch(() => null);
+    return all?.[map] ?? null;
   }
 
   /** The walkable floor of one map (not Leetify data; cached for a day). Null when turned off, unavailable or unknown. */

@@ -182,3 +182,13 @@ test("fetchNavMesh reads one map from the zip, with or without range requests", 
     server.close();
   }
 });
+
+test("calibrate takes Valve's radar data when its scale matches and it fits the callouts", () => {
+  const data = round("de_official", [-1000, 2000], 5);
+  const exact = calibrate(map, data, null, { pos_x: -1000, pos_y: 2000, scale: 5 });
+  assert.deepEqual([exact?.method, exact?.origin], ["official radar data", [-1000, 2000]]);
+  // another map version (other scale): estimated instead
+  assert.equal(calibrate(map, round("de_official2", [-1000, 2000], 5), null, { pos_x: -1000, pos_y: 2000, scale: 6 })?.method, "callout volumes");
+  // an origin that doesn't fit the callouts at all: estimated instead
+  assert.equal(calibrate(map, round("de_official3", [-1000, 2000], 5), null, { pos_x: 3000, pos_y: -4000, scale: 5 })?.method, "callout volumes");
+});
