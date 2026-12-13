@@ -500,7 +500,9 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
         const died = !!data.deadPlayerPositions?.[id] && lastTick(id) <= end + 2;
         const roundOver = end >= lastFrame - 2;
         // standing still with the bomb longer than a plant takes, without dying or the round ending, is just holding it
-        if (held >= MIN_PLANT_HOLD_S && !plantedHere && (held < PLANT_S + 0.2 || died || roundOver)) {
+        // and stopping, then planting a few seconds later, was finding the spot
+        const plantsSoon = planted !== undefined && planted > end && planted - end <= 10 * rate && nearestT(planted - 1, bomb.position) === id;
+        if (held >= MIN_PLANT_HOLD_S && !plantedHere && (held < PLANT_S + 0.2 || died || roundOver) && !(plantsSoon && !died)) {
           bombEvents.push({ t: at(still), tick: still, event: "plant started", by: name(id), place: place(frameAt(id, still)?.position), held_s: r1(held), outcome: died ? "killed while planting" : roundOver ? "round ended" : "stopped" });
         }
       }
@@ -508,6 +510,86 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     }
   }
   for (const e of bombEvents) if (!only || e.by === name(only)) events.push(e);
+
+  // Weapons and grenades changing hands, from each player's inventory frame by frame: bought (money went down), sold back
+  // (money went up), thrown (a grenade flight of theirs starts then), dropped, and picked up (from the drop or the dead player
+  // nearest to where it was taken). The bomb and knives are left out; the bomb has its own events.
+  const counts = (ws: string[] | undefined) => {
+    const c = new Map<string, number>();
+    for (const w of ws ?? []) if (w !== "weapon_c4" && !/knife|bayonet/.test(w)) c.set(w, (c.get(w) ?? 0) + 1);
+    return c;
+  };
+  const diff = (a: Map<string, number>, b: Map<string, number>) => [...b].flatMap(([w, n]) => Array<string>(Math.max(0, n - (a.get(w) ?? 0))).fill(w));
+  const sameGrenade = (w: string, kind: string) => w === kind || (w === "weapon_incgrenade" && kind === "weapon_molotov") || (w === "weapon_molotov" && kind === "weapon_incgrenade");
+  /** Weapons lying on the ground, to tell where a picked-up weapon came from. */
+  const loose: { w: string; from: string; tick: number; at: Pos | undefined; died: boolean; taken?: string }[] = [];
+  for (const id of Object.keys(players)) {
+    if (!data.deadPlayerPositions?.[id]) continue;
+    const end = lastTick(id);
+    for (const w of counts(frameAt(id, end)?.weapons).keys()) loose.push({ w, from: id, tick: end, at: deathPos(id), died: true });
+    if (frameAt(id, end)?.hasDefuser) loose.push({ w: "defuse kit", from: id, tick: end, at: deathPos(id), died: true });
+  }
+  type Change = { tick: number; id: string; kind: "bought" | "sold back" | "dropped" | "picked up"; items: string[]; money?: number; out?: string[] };
+  const changes: Change[] = [];
+  for (const [id, ts] of ticksOf) {
+    for (let i = 1; i < ts.length; i++) {
+      const before = players[id].frames[ts[i - 1]];
+      const now = players[id].frames[ts[i]];
+      const gained = diff(counts(before.weapons), counts(now.weapons));
+      // armor and the defuse kit are flags, not inventory items
+      if (!before.hasDefuser && now.hasDefuser) gained.push("defuse kit");
+      if (!before.hasHelmet && now.hasHelmet) gained.push("helmet");
+      if ((before.armor ?? 0) < (now.armor ?? 0) && (now.currentMoney ?? 0) < (before.currentMoney ?? 0)) gained.push("kevlar");
+      const lost = diff(counts(now.weapons), counts(before.weapons));
+      if (!gained.length && !lost.length) continue;
+      const spent = (before.currentMoney ?? 0) - (now.currentMoney ?? 0);
+      const tick = ts[i];
+      // thrown grenades are grenade events already
+      const notThrown = lost.filter((w) => !thrown.some((x) => x.thrower === id && sameGrenade(w, x.kind) && Math.abs(x.startTick - tick) <= rate));
+      if (gained.length && spent > 0) changes.push({ tick, id, kind: "bought", items: gained, money: now.currentMoney });
+      else if (gained.length) changes.push({ tick, id, kind: "picked up", items: gained, out: notThrown });
+      if (notThrown.length && spent < 0) changes.push({ tick, id, kind: "sold back", items: notThrown, money: now.currentMoney });
+      else if (notThrown.length) {
+        if (!gained.length || spent > 0) changes.push({ tick, id, kind: "dropped", items: notThrown });
+        for (const w of notThrown) loose.push({ w, from: id, tick, at: now.position, died: false });
+      }
+    }
+  }
+  changes.sort((a, b) => a.tick - b.tick);
+  // buying and dropping come in bursts: one event per player and kind within a second
+  const merged: Change[] = [];
+  for (const c of changes) {
+    // only with the player's previous change (buy, drop, buy again stays three events)
+    let prev: Change | undefined;
+    for (const m of merged) if (m.id === c.id) prev = m;
+    if (prev && !(prev.kind === c.kind && c.kind !== "picked up" && c.tick - prev.tick <= rate)) prev = undefined;
+    if (prev) {
+      prev.items.push(...c.items);
+      prev.money = c.money;
+    } else merged.push({ ...c, items: [...c.items] });
+  }
+  for (const c of merged) {
+    if (only && c.id !== only && !(c.kind === "picked up" && loose.some((l) => l.from === only && c.items.includes(l.w)))) continue;
+    const at0 = frameAt(c.id, c.tick)?.position;
+    const base = { t: at(c.tick), tick: c.tick, event: c.kind === "bought" ? "bought" : c.kind === "sold back" ? "sold back" : `weapon ${c.kind}`, by: name(c.id) };
+    if (c.kind === "picked up") {
+      for (const w of c.items) {
+        const src = loose
+          .filter((l) => !l.taken && l.w === w && l.tick <= c.tick && !(l.from === c.id && l.tick === c.tick))
+          .sort((a, b) => dist(a.at, at0) - dist(b.at, at0))[0];
+        // what a player has a moment after spawning was kept from the last round, not picked up
+        if (!src && c.tick - (ticksOf.get(c.id)?.[0] ?? 0) <= 2 * rate) continue;
+        if (src) src.taken = c.id;
+        events.push({ ...base, weapon: short(w), ...(src ? { from: name(src.from), ...(src.died ? { from_dead_player: true } : {}) } : {}), ...(c.out?.length ? { swapped_for: c.out.map(short) } : {}), place: place(at0) });
+      }
+    } else events.push({ ...base, items: c.items.map(short), ...(c.money !== undefined ? { money_after: c.money } : {}), place: place(at0) });
+  }
+  // a drop someone picked up (a weapon dropped for a teammate, or one the enemy took): who got it
+  for (const l of loose) {
+    if (l.died || !l.taken) continue;
+    const drop = events.find((e) => e.event === "weapon dropped" && e.by === name(l.from) && e.tick <= l.tick && l.tick - e.tick <= rate && e.items.includes(short(l.w)));
+    if (drop) (drop.picked_up_by ??= []).push({ weapon: short(l.w), by: name(l.taken) });
+  }
 
   if (planted !== undefined) {
     const carrier = nearestT(planted - 1, bomb.position);

@@ -107,3 +107,28 @@ test("a plant cut short by a kill, and the bomb dropped where the carrier died",
     [4.7, "bomb dropped", "T One", true],
   ]);
 });
+
+test("buying, a drop for a teammate, picking up a dead player's rifle", () => {
+  const r: any = recapRound(
+    {
+      meta: { mapName: "de_test", mapScale: 1, fromTick: 0, toTick: 640, tickRate: 64, roundFreezeEndTick: 64 },
+      playerPositions: {
+        a: { name: "A", frames: { 0: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 5000 }), 10: fr(2, 0, { weapons: ["weapon_glock", "weapon_ak47"], currentMoney: 2300 }), 20: fr(2, 0, { weapons: ["weapon_glock"], currentMoney: 2300 }), 30: fr(2, 0, { weapons: ["weapon_glock", "weapon_ak47"], currentMoney: 0 }) } },
+        b: { name: "B", frames: { 0: fr(2, 5, { weapons: ["weapon_glock"], currentMoney: 800 }), 22: fr(2, 5, { weapons: ["weapon_glock", "weapon_ak47"], currentMoney: 800 }), 200: fr(2, 400, { weapons: ["weapon_glock", "weapon_m4a1"], currentMoney: 800 }) } },
+        c: { name: "C", frames: { 0: fr(3, 400, { weapons: ["weapon_hkp2000", "weapon_m4a1"] }), 150: fr(3, 400, { weapons: ["weapon_hkp2000", "weapon_m4a1"] }) } },
+      },
+      deadPlayerPositions: { c: { frames: { 150: { position: P(400) } } } },
+      playerDeathEvents: {},
+      shots: { frames: {} },
+    },
+    undefined,
+  );
+  const ev = r.events.filter((e: any) => /bought|weapon/.test(e.event)).map((e: any) => [e.event, e.by, e.items ?? e.weapon, e.from ?? e.picked_up_by ?? null, e.swapped_for ?? null]);
+  assert.deepEqual(ev, [
+    ["bought", "A", ["ak47"], null, null],
+    ["weapon dropped", "A", ["ak47"], [{ weapon: "ak47", by: "B" }], null],
+    ["weapon picked up", "B", "ak47", "A", null],
+    ["bought", "A", ["ak47"], null, null],
+    ["weapon picked up", "B", "m4a1", "C", ["ak47"]],
+  ]);
+});
