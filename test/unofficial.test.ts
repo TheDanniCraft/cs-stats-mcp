@@ -8,7 +8,7 @@ import { LeetifyClient } from "../src/leetify.js";
 import { InternalClient } from "../src/internal.js";
 import { registerTools, type ToolContext } from "../src/tools.js";
 import { startFakeApi, type FakeApi } from "./fake-api.js";
-import { startFakeInternal, TOKEN, type FakeInternal } from "./fake-internal.js";
+import { CLUB, startFakeInternal, TOKEN, type FakeInternal } from "./fake-internal.js";
 import { ME, OTHER } from "./fixtures.js";
 
 let api: FakeApi;
@@ -57,7 +57,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
-  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_personal_bests",
+  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal", "get_personal_bests",
   "get_sessions",
 ];
 
@@ -300,6 +300,26 @@ describe("unofficial, with login", () => {
     assert.equal(top.pros, 3);
   });
 
+  test("get_stat_details: per weapon, most shots first, without the per-match data", async () => {
+    const d = await call(await connect("login"), "get_stat_details", { stat: "spray_accuracy" });
+    assert.equal(d.matches, 60);
+    assert.deepEqual(d.weapons[0], { weapon: "AK-47", highlighted: true, current: 0.4123, previous: 0.4, change: 0.0123, shots: { current: 500, previous: 400 } });
+    assert.equal(d.weapons[1].change, -0.05);
+    assert.equal(JSON.stringify(d).includes("secret"), false);
+  });
+
+  test("get_match_kill_timeline: kills per round from the running totals", async () => {
+    const d = await call(await connect("login"), "get_match_kill_timeline", { game_id: "g1" });
+    assert.deepEqual(d.players[0], { name: "Test Player", steam64Id: ME, kills: 5, kills_per_round: [1, 2, 2], multi_kill_rounds: [{ round: 2, kills: 2 }, { round: 3, kills: 2 }] });
+    const only = await call(await connect("login"), "get_match_kill_timeline", { game_id: "g1", player: OTHER });
+    assert.deepEqual(only.players.map((p: { name: string }) => p.name), ["Other Player"]);
+  });
+
+  test("get_match_journal: answers, open prompts, streak; archived prompts left out", async () => {
+    const d = await call(await connect("login"), "get_match_journal", { game_id: "g1" });
+    assert.deepEqual(d, { game_id: "g1", answered: [{ prompt: "I warmed up before the match", answer: true }], open: ["I queued solo"], streak: { in_streak: true, length: 3 } });
+  });
+
   test("get_sessions", async () => {
     const c = await connect("login");
     const ss = await call(c, "get_sessions", { sessions: 1 });
@@ -354,6 +374,7 @@ describe("unofficial, with login", () => {
     assert.deepEqual(data.members[0].ranks, [{ type: "premier", skillLevel: 13214 }]);
     assert.deepEqual(data.week.players.map((p: { steam64Id: string }) => p.steam64Id), [OTHER, ME]);
     assert.equal(data.map_stats.filters, undefined);
+    assert.deepEqual(data.clubs, [{ id: CLUB, name: "Test Club", tag: "TC", members: 2, avgLeetifyRating: 0.012, winRate: 0.6 }]);
     assert.deepEqual(data.records[0], { stat: "kills", value: 35, map: "de_nuke", steamNickname: "Test Player", steam64Id: ME, matchResult: "win", gameId: "g1", gameFinishedAt: "2026-01-01T20:00:00.000Z" });
   });
 

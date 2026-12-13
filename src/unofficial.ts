@@ -530,7 +530,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get club",
       summary: "A Leetify club the account is in: members with their ranks, this week's club leaderboard (Leetify Rating), the club's records (best value per stat and map, and who holds it), and the club's map stats (5v4/4v5 rounds, CT/T rounds won, results).",
-      details: "Without club_id the account's first club is used; \"clubs\" lists all club IDs. week takes any date inside the wanted week (default: this week). leetifyRating is raw (show ×100 with a sign); null means no matches that week.",
+      details: "Without club_id the account's first club is used; \"clubs\" lists all the account's clubs (ID, name, members, average Leetify Rating raw, win rate 0-1). week takes any date inside the wanted week (default: this week). leetifyRating is raw (show ×100 with a sign); null means no matches that week.",
       inputSchema: {
         club_id: z.string().optional().describe("Club ID (UUID). Omit for the account's first club."),
         week: z.string().optional().describe('A date in the wanted week, e.g. "2026-11-30". Default: this week.'),
@@ -542,15 +542,18 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       if (!id) throw new LeetifyError("The Leetify account is not in any club.");
       const at = week ? new Date(week) : new Date();
       if (Number.isNaN(at.getTime())) throw new LeetifyError(`"${week}" is not a date.`);
-      const [info, board, maps, bests] = await Promise.all([
+      const [info, board, maps, bests, all] = await Promise.all([
         internal!.clubInfo(id),
         internal!.clubWeek(id, at.toISOString()).catch(() => null),
         internal!.clubMapStats(id).catch(() => null),
         internal!.clubBests(id).catch(() => null),
+        internal!.clubs().catch(() => null),
       ]);
       const { filters: _f, availableMapNames: _m, ...mapStats } = maps ?? {};
       return {
-        clubs,
+        clubs: all?.clubs
+          ? all.clubs.map((c: Json) => ({ id: c.id, name: c.name, tag: c.tag, members: c.members?.length ?? 0, avgLeetifyRating: c.avgLeetifyRating ?? null, winRate: c.winRate ?? null }))
+          : clubs,
         club: { id: info.id, name: info.name, tag: info.tag },
         members: (info.members ?? []).map((m: Json) => ({ steamNickname: m.steamNickname, steam64Id: m.steam64Id, role: m.role, ranks: ranked(m.ranks), faceitNickname: m.faceitNickname })),
         week: board && {
@@ -884,6 +887,93 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         pro_average: avg(d.stats),
         ...(side !== "ct" && { t: part("T") }),
         ...(side !== "t" && { ct: part("CT") }),
+      };
+    },
+  );
+
+  /** The aim stats Leetify breaks down per weapon (the ones its app shows). */
+  const STAT_DETAILS = { accuracy: "accuracy", accuracy_head: "accuracyHead", accuracy_enemy_spotted: "accuracyEnemySpotted", spray_accuracy: "sprayAccuracy", counter_strafing: "counterStrafingShotsGoodRatio" } as const;
+
+  tool(
+    "get_stat_details",
+    "login",
+    {
+      title: "Get aim stat per weapon",
+      summary: "One aim stat (accuracy, head accuracy, accuracy when the enemy is spotted, spray accuracy or counter-strafing) per weapon, as Leetify computes it: current period vs previous period, with the shots behind each value.",
+      details: "Leetify's current and previous period (30 matches each by default; see period). Values are 0-1 fractions (show ×100 as %); change is current minus previous. shots = shots the value is based on; few shots (under about 100) say little. highlighted marks the weapons Leetify's app shows first.",
+      inputSchema: { stat: z.enum(Object.keys(STAT_DETAILS) as [keyof typeof STAT_DETAILS]).describe("The stat to break down per weapon.") },
+    },
+    async ({ stat }: { stat: keyof typeof STAT_DETAILS }) => {
+      const d = await internal!.statDetails(STAT_DETAILS[stat]);
+      const r4 = (x: unknown) => (typeof x === "number" ? Math.round(x * 10000) / 10000 : null);
+      return {
+        stat,
+        matches: d.numGames ?? null,
+        period: { current: d.filters?.currentPeriod ?? null, previous: d.filters?.previousPeriod ?? null },
+        weapons: [...(d.weapons ?? [])]
+          .sort((a: Json, b: Json) => (b.totalShots ?? 0) - (a.totalShots ?? 0))
+          .map((w: Json) => ({
+            weapon: w.name ?? w.weapon,
+            highlighted: !!w.highlighted,
+            current: r4(w.currentPeriod?.average),
+            previous: r4(w.previousPeriod?.average),
+            change: typeof w.currentPeriod?.average === "number" && typeof w.previousPeriod?.average === "number" ? r4(w.currentPeriod.average - w.previousPeriod.average) : null,
+            shots: { current: w.currentPeriod?.shots ?? 0, previous: w.previousPeriod?.shots ?? 0 },
+          })),
+      };
+    },
+  );
+
+  tool(
+    "get_match_kill_timeline",
+    "login",
+    {
+      title: "Get kill timeline of a match",
+      summary: "Round by round kills of every player in one match: kills per round, the running total, and the rounds with multi-kills.",
+      details: "From Leetify's kill timeline (cumulative kills after each round). kills_per_round[i] is the kills in round i+1. multi_kill_rounds lists rounds with 2 or more kills. Pass player to see only one player.",
+      inputSchema: { game_id: gameId, player: h.player.describe("Only this player. Omit for everyone.") },
+    },
+    async ({ game_id, player }) => {
+      const d = await internal!.killTimeline(game_id.trim());
+      const only = player ? await steam64(player) : undefined;
+      return {
+        game_id: game_id.trim(),
+        players: (d.players ?? [])
+          .filter((p: Json) => !only || p.steam64Id === only)
+          .map((p: Json) => {
+            const rounds = Object.entries(p.rounds ?? {}).map(([r, k]) => [Number(r), Number(k)] as const).sort((a, b) => a[0] - b[0]);
+            const per = rounds.map(([, k], i) => k - (i ? rounds[i - 1][1] : 0));
+            return {
+              name: p.name,
+              steam64Id: p.steam64Id,
+              kills: rounds.length ? rounds[rounds.length - 1][1] : 0,
+              kills_per_round: per,
+              multi_kill_rounds: per.map((k, i) => ({ round: rounds[i][0], kills: k })).filter((x) => x.kills >= 2),
+            };
+          })
+          .sort((a: Json, b: Json) => b.kills - a.kills),
+      };
+    },
+  );
+
+  tool(
+    "get_match_journal",
+    "login",
+    {
+      title: "Get post-match journal",
+      summary: "The player's post-match journal for one match (a Leetify Pro feature): their own answers to Leetify's self-assessment prompts (e.g. \"I felt physically comfortable while playing\"), which prompts are still open, and their journaling streak.",
+      details: "Read-only: answers are written in the Leetify app. entryValue is the player's answer as Leetify stores it. Use it with the match's stats (get_match_details) to relate how the player felt to how they played. Needs Leetify Pro on the account.",
+      inputSchema: { game_id: gameId },
+    },
+    async ({ game_id }) => {
+      const id = game_id.trim();
+      const [done, open] = await Promise.all([internal!.journal(id, "completed"), internal!.journal(id, "incomplete")]);
+      const prompt = (p: Json) => ({ prompt: p.promptText, answer: p.entryValue ?? null });
+      return {
+        game_id: id,
+        answered: (done.prompts ?? []).filter((p: Json) => !p.isArchived).map(prompt),
+        open: (open.prompts ?? []).filter((p: Json) => !p.isArchived).map((p: Json) => p.promptText),
+        streak: { in_streak: !!(done.isInStreak || open.isInStreak), length: Math.max(done.streakLength ?? 0, open.streakLength ?? 0) },
       };
     },
   );

@@ -157,6 +157,26 @@ export class InternalClient {
     return this.get("/user/game-filters", undefined, true);
   }
 
+  /** All clubs of the account, with members, average Leetify Rating and win rate. */
+  clubs(): Promise<Json> {
+    return this.get("/clubs", undefined, true);
+  }
+
+  /** One aim stat per weapon, current vs previous period (plus the per-match data behind it). */
+  statDetails(stat: string): Promise<Json> {
+    return this.get(`/user/stat-details/${encodeURIComponent(stat)}`, undefined, true);
+  }
+
+  /** Every player's kill count after each round of a match (cumulative). */
+  killTimeline(gameId: string): Promise<Json> {
+    return this.get(`/games/${encodeURIComponent(gameId)}/timelines/kills`, undefined, true);
+  }
+
+  /** Post-match journal (Leetify Pro): the account's answered or open self-assessment prompts for a match. */
+  journal(gameId: string, which: "completed" | "incomplete"): Promise<Json> {
+    return this.get(`/pmj/prompts/match/${which}/${encodeURIComponent(gameId)}`, undefined, true);
+  }
+
   clubInfo(clubId: string): Promise<Json> {
     return this.get(`/clubs/info/${encodeURIComponent(clubId)}`, undefined, true);
   }

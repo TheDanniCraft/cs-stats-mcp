@@ -94,7 +94,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const p = url.pathname.replace(/^\/api/, "");
     const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
-    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/)/.test(p);
+    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/|pmj\/|games\/[^/]+\/timelines\/)/.test(p);
     if (needsLogin && !loggedIn) return send(401, "Unauthorized");
 
     if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
@@ -183,6 +183,23 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       const box = (name: string, lo: number, hi: number) => ({ name, planes: [[1, 0, 0, hi], [-1, 0, 0, -lo], [0, 1, 0, 1000], [0, -1, 0, 1000], [0, 0, 1, 1000], [0, 0, -1, 1000]] });
       return send(200, { de_nuke: [box("BombsiteA", -10, 10), box("Lobby", 90, 110), box("Outside", 250, 290)] });
     }
+    if (p === "/clubs") return send(200, { clubs: [{ id: CLUB, name: "Test Club", tag: "TC", inviteLinkHash: "secret", avgLeetifyRating: 0.012, winRate: 0.6, members: [{ steam64Id: ME }, { steam64Id: OTHER }] }] });
+    if (p === "/user/stat-details/sprayAccuracy") {
+      return send(200, {
+        numGames: 60,
+        weapons: [
+          { weapon: "weapon_m4a1", name: "M4A4", highlighted: true, totalShots: 400, currentPeriod: { average: 0.3, shots: 150 }, previousPeriod: { average: 0.35, shots: 250 } },
+          { weapon: "weapon_ak47", name: "AK-47", highlighted: true, totalShots: 900, currentPeriod: { average: 0.41234, shots: 500 }, previousPeriod: { average: 0.4, shots: 400 } },
+        ],
+        gamePeriods: { currentPeriodGames: [{ valveMatch: { decryptionKey: "secret" } }], previousPeriodGames: [] },
+        filters: { ...filters },
+      });
+    }
+    if (p === `/games/${GAME}/timelines/kills`) {
+      return send(200, { type: "kills", players: [{ name: "Other Player", steam64Id: OTHER, rounds: { 1: 0, 2: 1, 3: 1 } }, { name: "Test Player", steam64Id: ME, rounds: { 3: 5, 1: 1, 2: 3 } }] });
+    }
+    if (p === `/pmj/prompts/match/completed/${GAME}`) return send(200, { matchId: GAME, prompts: [{ id: "a", promptText: "I warmed up before the match", isArchived: false, entryValue: true }, { id: "b", promptText: "old prompt", isArchived: true, entryValue: false }], isInStreak: true, streakLength: 3 });
+    if (p === `/pmj/prompts/match/incomplete/${GAME}`) return send(200, { matchId: GAME, prompts: [{ id: "c", promptText: "I queued solo", isArchived: false, entryValue: null }], isInStreak: false, streakLength: 0 });
     if (p === "/grenades/flashes/pro") {
       const g = (x: number, hitFoe: number, hitFriend: number, blind: number) => ({ steam64Id: `p${x}`, teamNumber: 2, startPositionX: x, startPositionY: 0, startPositionZ: 0, pitch: -10.123, yaw: 45.678, hitFoe, hitFriend, blindDuration: blind });
       const stats = { thrown: 100, hitFoeRate: 0.5, hitFoePerFlashbang: 0.7, hitFriendRate: 0.2, hitFriendPerFlashbang: 0.3, blindDuration: 3.333, assists: 0.05 };
