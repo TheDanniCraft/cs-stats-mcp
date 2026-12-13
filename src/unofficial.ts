@@ -9,6 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z, type ZodRawShape } from "zod";
 import { LOGIN_OFF, ROUND_ECONOMY, SIDE, UNOFFICIAL_OFF, type Json } from "./internal.js";
 import { placeName } from "./callouts.js";
+import { recapRound, roundList, side } from "./rounds.js";
 import { LeetifyError, type PlayerId } from "./leetify.js";
 import { COMPUTED_NOTE } from "./stats.js";
 import { fail, handle, type ToolContext } from "./tools.js";
@@ -188,6 +189,105 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
             openingKillConversion: p.openingKillConversion, openingDeathConversion: p.openingDeathConversion,
             bestWeapon: p.bestWeapon?.itemName ?? p.bestWeapon ?? null, mostKilled: p.killedPlayer === "N/A" ? null : p.killedPlayer, killedMostBy: p.killedBy?.itemName ?? null,
           })),
+      };
+    },
+  );
+
+  tool(
+    "get_round_recap",
+    "unofficial",
+    {
+      title: "Get round recap",
+      summary: "What happened in one round of a match, from Leetify's 2D replay: every player's buy (money, weapons, armor, kit, bomb), their path through the map as CS2 callouts with times (e.g. Heaven from 0:05 to 0:25), every kill with weapon, headshot, wallbang/through smoke and where attacker and victim stood, every smoke, flash, HE and molotov with thrower, where it was thrown from and where it landed, and the bomb plant, defuse or explosion. Without round: the list of all rounds with winner, reason and score.",
+      details:
+        'Times "t", "from_s", "to_s" are seconds since the round went live (end of freeze time); negative = during freeze time. "path" lists the places one after another with the time span spent there (sampled once per second). Places are CS2 callouts from the map files ("callouts" says when they are not available; then only events without places are given). Grenade throwers are matched from the grenade\'s flight and can be null. Use this to tell the story of a round (where the team went, who held what, how the kills and the plant happened). Pass player to see only that player\'s path and the events they were part of. score_after is per side. Leetify has the 2D replay for most matchmaking and FACEIT matches it analysed with a demo.',
+      inputSchema: {
+        game_id: gameId,
+        round: z.number().int().min(1).max(60).optional().describe("Round number (1 = first). Omit for the list of all rounds."),
+        player: h.player.describe("Only this player's path and events. Omit for everyone."),
+      },
+    },
+    async ({ game_id, round, player }) => {
+      const id = game_id.trim();
+      const meta = await internal!.viewerMeta(id).catch((e) => {
+        if (e instanceof LeetifyError && (e.status === 404 || e.status === 403)) throw new LeetifyError("Leetify has no 2D replay for this match (it needs the match demo).");
+        throw e;
+      });
+      if (!round) return { game_id: id, map: meta.mapName, rounds: roundList(meta) };
+      const list = roundList(meta);
+      const entry = (meta.rounds ?? []).find((r: Json) => r.roundNumber === round);
+      if (!entry) throw new LeetifyError(`This match has rounds 1 to ${meta.rounds?.length ?? 0}.`);
+      const [data, callouts] = await Promise.all([internal!.viewerRound(id, round), internal!.callouts()]);
+      const only = player ? await steam64(player) : undefined;
+      if (only && !data.playerPositions?.[only]) throw new LeetifyError("That player did not play in this round.");
+      const info = list.find((r) => r.round === round);
+      return {
+        game_id: id,
+        round,
+        winner: info?.winner,
+        reason: info?.reason,
+        score_after: info?.score_after,
+        duration_s: info?.duration_s,
+        ...recapRound(data, entry, { player: only, hulls: callouts?.[meta.mapName] }),
+      };
+    },
+  );
+
+  tool(
+    "get_match_rating_breakdown",
+    "unofficial",
+    {
+      title: "Get Leetify Rating per round",
+      summary: "One player's Leetify Rating in a match round by round: what they gained or lost in each round and why (opening duels, trades, mid-round K/D, clutches, afterplants, retakes, damage and flash assists, saving…), with the round result and their side, plus how consistent the match was against their usual spread.",
+      details: "value per round and per category is the Leetify Rating gained (positive) or lost (negative) in that round, raw; the match's Leetify Rating is the average over all rounds (sum ÷ rounds), so show the values ×100 with a sign like the rating (0.4053 → +40.53 in that round). \"totals_by_category\" sums the categories over the match (computed by this server). consistency: value = this match's rating, avg/std = the player's usual average and spread over number_of_matches matches, total and per side.",
+      inputSchema: { game_id: gameId, player: h.player },
+    },
+    async ({ game_id, player }) => {
+      const id = await steam64(player);
+      const b = await internal!.ratingBreakdown(game_id.trim(), id);
+      const totals: Record<string, number> = {};
+      const rounds = Object.entries<Json>(b.rounds ?? {})
+        .sort(([a], [c]) => Number(a) - Number(c))
+        .map(([n, r]) => {
+          for (const c of r.categories ?? []) totals[c.label] = (totals[c.label] ?? 0) + c.value;
+          return {
+            round: Number(n), side: side(b.roundTeamNumbers?.[n]), result: b.roundResults?.[n] ?? null, value: r4(r.value),
+            categories: Object.fromEntries((r.categories ?? []).map((c: Json) => [c.label, r4(c.value)])),
+          };
+        });
+      return {
+        steam64_id: id,
+        game_id: game_id.trim(),
+        number_of_matches: b.numberOfMatches,
+        consistency: b.consistency,
+        totals_by_category: Object.fromEntries(Object.entries(totals).sort((a, c) => c[1] - a[1]).map(([k, v]) => [k, r4(v)])),
+        rounds,
+      };
+    },
+  );
+
+  tool(
+    "get_match_duels",
+    "unofficial",
+    {
+      title: "Get duels per opponent in a match",
+      summary: "Head-to-head inside one match: for a player, every opponent with the kills and deaths between them, damage, shots and hits on that opponent, headshots, accuracy, reaction time, crosshair placement, and kills by weapon type.",
+      details: "accuracyEnemySpotted, accuracyHead, counterStrafingShotsGoodRatio and sprayAccuracy are 0-1 fractions, reactionTime seconds, preaim degrees, damage HP. totalEngagements = fights between the two, roundsWithEngagements = rounds in which they fought. Default player: the configured one; sorted by fights.",
+      inputSchema: { game_id: gameId, player: h.player },
+    },
+    async ({ game_id, player }) => {
+      const id = await steam64(player);
+      const gid = game_id.trim();
+      const [d, g] = await Promise.all([internal!.matchDuels(gid), internal!.game(gid).catch(() => null)]);
+      const names = nameMap(g);
+      const mine = (d.headToHeads ?? []).find((x: Json) => x.steam64IdMain === id);
+      if (!mine) throw new LeetifyError("Leetify has no duel data for this player in this match.");
+      return {
+        steam64_id: id,
+        name: names.get(id) ?? null,
+        opponents: (mine.targetsStats ?? [])
+          .map((t: Json) => ({ name: names.get(t.steam64IdTarget) ?? null, steam64Id: t.steam64IdTarget, ...t.stats }))
+          .sort((a: Json, b: Json) => (b.totalEngagements ?? 0) - (a.totalEngagements ?? 0)),
       };
     },
   );
@@ -667,14 +767,21 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get focus areas",
       summary: "The Leetify account's focus areas: the skills Leetify suggests improving (e.g. counter-strafing, crosshair placement, CT side on Inferno), with current and goal score, and the goal rank.",
-      details: `userScore and goalScore are 0-100; userImportance says how much the area matters for this player (higher = more). deficitSkillIds are Leetify's internal names of the weak skills. "trend" (computed by this server from Leetify's per-match values of the last 100 matches) shows per weak skill the average of the most recent matches against the matches before them, so you can tell whether the player is improving: "recent" vs "earlier" and "change" (recent minus earlier). Map areas (e.g. ctInferno, flashesMirage) only count matches on that map; with few of them, the newer half is compared with the older half. Units as Leetify sends them: round win rates, success and *Ratio/*Percentage values are percentages 0-100, preaim degrees, utilityOnDeathAvg money ($), sprayAccuracy<Weapon> a 0-1 share, flashbangScore Leetify's flash score, totalGrenadesThrownPerRound grenades per round; "higher_is_better" says which direction is an improvement. ${COMPUTED_NOTE}`,
+      details: `userScore and goalScore are 0-100; userImportance says how much the area matters for this player (higher = more). deficitSkillIds are Leetify's internal names of the weak skills. "ratings_vs_goal": aim, utility and positioning rating (0-100) against what the goal rank typically has. "consistency": how steady the Leetify Rating is: std = spread per match (smaller = steadier), avg = average, value = recent value, for counts.current recent matches vs counts.all, total and per side (raw ratings). "trend" (computed by this server from Leetify's per-match values of the last 100 matches) shows per weak skill the average of the most recent matches against the matches before them, so you can tell whether the player is improving: "recent" vs "earlier" and "change" (recent minus earlier). Map areas (e.g. ctInferno, flashesMirage) only count matches on that map; with few of them, the newer half is compared with the older half. Units as Leetify sends them: round win rates, success and *Ratio/*Percentage values are percentages 0-100, preaim degrees, utilityOnDeathAvg money ($), sprayAccuracy<Weapon> a 0-1 share, flashbangScore Leetify's flash score, totalGrenadesThrownPerRound grenades per round; "higher_is_better" says which direction is an improvement. ${COMPUTED_NOTE}`,
       inputSchema: { recent: z.number().int().min(1).max(50).optional().describe("How many of the newest matches count as recent (default 20); the rest of the last 100 are the comparison.") },
     },
     async ({ recent }) => {
-      const [f, hist] = await Promise.all([internal!.focusAreas(), internal!.focusAreaHistory().catch(() => null)]);
+      const [f, hist, perf, cons] = await Promise.all([
+        internal!.focusAreas(),
+        internal!.focusAreaHistory().catch(() => null),
+        internal!.dashboardPerformance().catch(() => null),
+        internal!.dashboardConsistency().catch(() => null),
+      ]);
       const games: Json[] = hist?.playerStats ?? [];
       return {
         goal_rank: f.goalRank ?? null,
+        ratings_vs_goal: perf ? Object.fromEntries(Object.entries<Json>(perf).map(([k, v]) => [k, { yours: r4(v.user), goal: r4(v.goal) }])) : null,
+        consistency: cons ?? null,
         matches_in_history: games.length,
         focus_areas: [...(f.activeFocusAreas ?? [])]
           .sort((a: Json, b: Json) => b.userImportance - a.userImportance)
@@ -732,15 +839,17 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get club",
       summary: "A Leetify club the account is in: members with their ranks, this week's club leaderboard (Leetify Rating, aim and utility rating, Premier rating, matches, kills, trade kills, enemies flashed) with the account's place in it, the club's records (best value per stat and map, and who holds it), and the club's map stats (5v4/4v5 rounds, CT/T rounds won, results).",
-      details: "Without club_id the account's first club is used; \"clubs\" lists all the account's clubs (ID, name, members, average Leetify Rating raw, win rate 0-1). week takes any date inside the wanted week (default: this week). In \"week\", leetifyRating is raw (show ×100 with a sign), aimRating/utilityRating 0-100, premierRating CS Rating; null means no matches that week. \"your_place\" is the account's place among the members who played that week (by Leetify Rating).",
+      details: "Without club_id the account's primary club is used (else its first); \"clubs\" lists all the account's clubs (ID, name, members, average Leetify Rating raw, win rate 0-1). week takes any date inside the wanted week (default: this week). In \"week\", leetifyRating is raw (show ×100 with a sign), aimRating/utilityRating 0-100, premierRating CS Rating; null means no matches that week. \"your_place\" is the account's place among the members who played that week (by Leetify Rating).",
       inputSchema: {
         club_id: z.string().optional().describe("Club ID (UUID). Omit for the account's first club."),
         week: z.string().optional().describe('A date in the wanted week, e.g. "2026-11-30". Default: this week.'),
       },
     },
     async ({ club_id, week }) => {
-      const clubs = Object.keys((await internal!.gameFilters()).availableClubMembers ?? {});
-      const id = club_id?.trim() || clubs[0];
+      const [filters, overview] = await Promise.all([internal!.gameFilters(), internal!.clubsOverview().catch(() => null)]);
+      const clubs = Object.keys(filters.availableClubMembers ?? {});
+      const primary = (overview?.clubs ?? []).find((c: Json) => c.isPrimaryClub)?.id;
+      const id = club_id?.trim() || primary || clubs[0];
       if (!id) throw new LeetifyError("The Leetify account is not in any club.");
       const at = week ? new Date(week) : new Date();
       if (Number.isNaN(at.getTime())) throw new LeetifyError(`"${week}" is not a date.`);

@@ -84,6 +84,25 @@ const filters = {
   previousPeriod: { start: "2025-12-01", end: "2026-01-01", count: 30 },
 };
 
+/** Round 1 of GAME in Leetify's 2D viewer: radar pixels on Nuke (scale 7), sampled at 32 ticks a second. */
+const pos = (x: number) => [x, 300, 0];
+const frame = (team: number, x: number, o: Record<string, unknown> = {}) => ({ teamNumber: team, position: pos(x), weapons: ["weapon_knife", "weapon_glock"], currentMoney: 800, armor: 100, hasHelmet: false, hasDefuser: false, hasC4: false, health: 100, kills: 99, ...o });
+const viewerRound = {
+  meta: { mapName: "de_nuke", mapScale: 1 / 7, fromTick: 0, toTick: 640, tickRate: 64, roundFreezeEndTick: 64, roundNumber: 1 },
+  playerPositions: {
+    [ME]: { name: "Test Player", steam64Id: ME, frames: { 0: frame(2, 10, { hasC4: true }), 64: frame(2, 10, { hasC4: true, currentMoney: 50 }), 160: frame(2, 150, { hasC4: true }), 320: frame(2, 150) } },
+    [OTHER]: { name: "Other Player", steam64Id: OTHER, frames: { 0: frame(3, 150), 64: frame(3, 150, { hasDefuser: true }), 200: frame(3, 150) } },
+  },
+  deadPlayerPositions: { [OTHER]: { name: "Other Player", steam64Id: OTHER, frames: { 200: { position: pos(150), teamNumber: 3 } } } },
+  playerDeathEvents: { e1: { attackerSteam64Id: ME, attackerName: "Test Player", attackerTeamNumber: 2, victimSteam64Id: OTHER, victimName: "Other Player", victimTeamNumber: 3, startTick: 200, weapon: "weapon_ak47", headshot: true, thruSmoke: true, penetrated: 0 } },
+  grenadeProjectilePositions: { "1_weapon_smokegrenade": { grenadeType: "weapon_smokegrenade", teamNumber: 2, frames: { 100: { position: pos(10) }, 120: { position: pos(150) } } } },
+  detonatedSmokesPositions: { 9: { grenadeId: 9, startTick: 125, endTick: 701, position: pos(150), teamNumber: 2 } },
+  detonatedFlashbangsPositions: {},
+  detonatedHePositions: {},
+  detonatedInfernoPositions: {},
+  plantedBombPosition: { position: pos(150), frames: { 300: { isPlanted: true, hasExploded: false, isBeingDefused: false }, 600: { isPlanted: true, hasExploded: true, isBeingDefused: false } } },
+};
+
 export async function startFakeInternal(): Promise<FakeInternal> {
   const api = { requests: [] } as unknown as FakeInternal;
   const server: Server = createServer(async (req, res) => {
@@ -94,7 +113,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const p = url.pathname.replace(/^\/api/, "");
     const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
-    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/|pmj\/|games\/[^/]+\/(timelines\/|replay-url|your-match)|profile\/id\/[^/]+\/gear|profile\/[^/]+\/(quick-comparison|recent-games\/(?!5v5$|available-data-sources$)))/.test(p);
+    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/|dashboard\/|pmj\/|games\/[^/]+\/(timelines\/|replay-url|your-match)|profile\/id\/[^/]+\/gear|profile\/[^/]+\/(quick-comparison|recent-games\/(?!5v5$|available-data-sources$)))/.test(p);
     if (needsLogin && !loggedIn) return send(401, "Unauthorized");
 
     if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
@@ -111,6 +130,20 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       return send(200, gameIds.map((id: string, i: number) => ({ id, finishedAt: `2026-01-0${i + 1}T20:00:00.000Z`, dataSource: "matchmaking", mapName: "de_mirage", score: [13, 5], playerStats: [{ hltvRating: 1 + i / 10, leetifyRating: 0.01, aim: 50, matchResult: "win", dataSourceRanks: { rankValue: 13000, rankType: 11, rankValueChange: id === "g3" ? 120 : -80 } }] })));
     }
     if (p === `/bans/games/${GAME}`) return send(200, { players: [{ steam64Id: OTHER, steamNickname: "Other Player", steamAvatarUrl: "x", banType: "vac" }] });
+    if (p === `/2d-viewer/timeline/${GAME}-meta.json`) {
+      const r = (n: number, winnerTeam: number, winReason: number, score: number[]) => ({ roundNumber: n, mapName: "de_nuke", fromTick: (n - 1) * 1280, toTick: n * 1280, roundFreezeEndTick: (n - 1) * 1280 + 128, tickRate: 64, winnerTeam, winReason, score });
+      return send(200, { mapName: "de_nuke", rounds: [r(1, 2, 1, [1, 0]), r(2, 3, 8, [1, 1])] });
+    }
+    if (p === `/2d-viewer/timeline/${GAME}-r-1.json`) return send(200, viewerRound);
+    if (p === `/games/${GAME}/leetify-rating/breakdown/${ME}`) {
+      return send(200, {
+        numberOfMatches: 60, consistency: { total: { avg: 0.01, std: 0.05, value: 0.03 } }, roundResults: { 1: "win", 2: "loss" }, roundTeamNumbers: { 1: 2, 2: 2 },
+        rounds: { 2: { value: -0.1, categories: [{ label: "Opening Duels", value: -0.1 }] }, 1: { value: 0.3, categories: [{ label: "Mid-round K/D", value: 0.25 }, { label: "Opening Duels", value: 0.05 }] } },
+      });
+    }
+    if (p === `/head-to-head/games/${GAME}`) {
+      return send(200, { headToHeads: [{ steam64IdMain: ME, targetsStats: [{ steam64IdTarget: OTHER, stats: { kills: 2, deaths: 1, totalEngagements: 3 } }, { steam64IdTarget: "76561190000000003", stats: { kills: 0, deaths: 2, totalEngagements: 5 } }] }] });
+    }
     if (p === `/games/${GAME}/opening-duels/players`) return send(200, [{ gameId: GAME, steam64Id: ME, name: "Test Player", attempts: 0.2, success: 0.5, tradedRate: 0.3, openingKillConversion: 1, openingDeathConversion: 0.5, bestWeapon: null, killedBy: { itemName: "M4A1-S" }, killedPlayer: "N/A" }, { gameId: GAME, steam64Id: OTHER, name: "Other Player", attempts: 0.1, success: 1, killedBy: null, killedPlayer: "Test Player" }]);
     if (p === `/profile/${ME}/meta`) return send(200, { name: "Test Player", steam64Id: ME, leetifyUserId: "lu-1", isProPlan: true, isLeetifyStaff: false, badges: [] });
     if (p === `/profile/${ME}/sidebar-games`) {
@@ -163,6 +196,9 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === "/profile/id/lu-1/gear") return send(200, { steam64Id: ME, username: "Test Player", current: [{ item: "AK-47 | Redline" }], history: [] });
     if (p === "/profile/id/lu-2/gear") return send(403, "Forbidden");
     if (p === `/games/${GAME}/replay-url`) return send(200, { replayUrl: "http://replay.example.invalid/730/1.dem.bz2" });
+    if (p === "/dashboard/performance") return send(200, { aim: { user: 34.45, goal: 69.5 }, positioning: { user: 56, goal: 52.8 } });
+    if (p === "/dashboard/consistency") return send(200, { counts: { all: 100, current: 15 }, consistency: { total: { avg: -0.0026, std: 0.0465, value: 0.0139 } } });
+    if (p === "/clubs/overview") return send(200, { clubs: [{ id: CLUB, isPrimaryClub: true, name: "Test Club", role: "owner", tag: "TC" }] });
     if (p === "/myself") return send(200, { steam64Id: ME, steamNickname: "Test Player", email: "secret@example.invalid" });
     if (p === "/general-data") {
       const period = { gamesPlayed: 30, gamesWon: 18, gamesLost: 12, gamesTied: 0, winRate: 60, gamesTotals: { adr: 84.1 }, games: [{ gameId: GAME }] };
@@ -243,7 +279,8 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (url.pathname === "/callouts.json") {
       // boxes along x (y and z: ±1000): BombsiteA around 0, Lobby around 100, Outside 250-350
       const box = (name: string, lo: number, hi: number) => ({ name, planes: [[1, 0, 0, hi], [-1, 0, 0, -lo], [0, 1, 0, 1000], [0, -1, 0, 1000], [0, 0, 1, 1000], [0, 0, -1, 1000]] });
-      return send(200, { de_nuke: [box("BombsiteA", -10, 10), box("Lobby", 90, 110), box("Outside", 250, 290)] });
+      // TSpawn and Ramp for the 2D replay round below (radar x 0-100 and 100-200 at Nuke's radar origin and scale 7)
+      return send(200, { de_nuke: [box("BombsiteA", -10, 10), box("Lobby", 90, 110), box("Outside", 250, 290), box("TSpawn", -3453, -2753), box("Ramp", -2753, -2053)] });
     }
     if (p === "/clubs") return send(200, { clubs: [{ id: CLUB, name: "Test Club", tag: "TC", inviteLinkHash: "secret", avgLeetifyRating: 0.012, winRate: 0.6, members: [{ steam64Id: ME }, { steam64Id: OTHER }] }] });
     if (p === "/user/stat-details/sprayAccuracy") {

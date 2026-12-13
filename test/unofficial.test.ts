@@ -54,7 +54,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
   return r.content[0].text;
 }
 
-const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests"];
+const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_round_recap", "get_match_rating_breakdown", "get_match_duels"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
   "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
@@ -167,6 +167,51 @@ describe("unofficial, no login", () => {
     const one = await call(c, "get_match_opening_duels", { game_id: "g1", player: "76561190000000003" });
     assert.equal(one.duels.length, 1);
     assert.equal(one.players.length, 0);
+  });
+
+  test("get_round_recap: round list, paths as callouts, kills, grenades with thrower, bomb", async () => {
+    const c = await connect("on");
+    const list = await call(c, "get_round_recap", { game_id: "g1" });
+    assert.deepEqual(list.rounds, [
+      { round: 1, winner: "T", reason: "bomb exploded", score_after: { T: 1, CT: 0 }, duration_s: 18 },
+      { round: 2, winner: "CT", reason: "Ts eliminated", score_after: { CT: 1, T: 1 }, duration_s: 18 },
+    ]);
+    const r = await call(c, "get_round_recap", { game_id: "g1", round: 1 });
+    assert.equal(r.callouts, "CS2 place names");
+    const me = r.players.find((p: { steam64Id: string }) => p.steam64Id === ME);
+    assert.deepEqual(me.path, [{ from_s: 0, to_s: 2, place: "T Spawn" }, { from_s: 3, to_s: 8, place: "Ramp" }]);
+    assert.deepEqual([me.side, me.money_after_buy, me.weapons, me.bomb, me.kills, me.survived], ["T", 50, ["glock"], true, 1, true]);
+    const other = r.players.find((p: { steam64Id: string }) => p.steam64Id === OTHER);
+    assert.deepEqual([other.side, other.defuse_kit, other.kills, other.survived], ["CT", true, 0, false]);
+    assert.deepEqual(r.events, [
+      { t: 1.9, event: "smoke", side: "T", thrower: "Test Player", thrown_from: "T Spawn", landed_at: "Ramp", lasted_s: 18 },
+      { t: 4.3, event: "kill", attacker: "Test Player", attacker_side: "T", attacker_place: "Ramp", victim: "Other Player", victim_side: "CT", victim_place: "Ramp", weapon: "ak47", headshot: true, through_smoke: true },
+      { t: 7.4, event: "bomb planted", by: "Test Player", place: "Ramp" },
+      { t: 16.8, event: "bomb exploded" },
+    ]);
+    const mine = await call(c, "get_round_recap", { game_id: "g1", round: 1, player: OTHER });
+    assert.equal(mine.players.length, 1);
+    assert.deepEqual(mine.events.map((e: { event: string }) => e.event), ["kill", "bomb planted", "bomb exploded"]);
+    assert.match(await callError(c, "get_round_recap", { game_id: "g1", round: 5 }), /rounds 1 to 2/);
+    assert.match(await callError(c, "get_round_recap", { game_id: "nope" }), /no 2D replay/);
+  });
+
+  test("get_round_recap without callout data still lists events", async () => {
+    const c = await connect("on", { internal: new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0, calloutsUrl: "" }) });
+    const r = await call(c, "get_round_recap", { game_id: "g1", round: 1 });
+    assert.match(r.callouts, /not available/);
+    assert.equal(r.players[0].path, undefined);
+    assert.equal(r.events[1].attacker_place, null);
+  });
+
+  test("get_match_rating_breakdown and get_match_duels", async () => {
+    const c = await connect("on");
+    const b = await call(c, "get_match_rating_breakdown", { game_id: "g1" });
+    assert.deepEqual(b.totals_by_category, { "Mid-round K/D": 0.25, "Opening Duels": -0.05 });
+    assert.deepEqual(b.rounds[0], { round: 1, side: "T", result: "win", value: 0.3, categories: { "Mid-round K/D": 0.25, "Opening Duels": 0.05 } });
+    const d = await call(c, "get_match_duels", { game_id: "g1" });
+    assert.deepEqual(d.opponents.map((o: { steam64Id: string }) => o.steam64Id), ["76561190000000003", OTHER]);
+    assert.equal(d.opponents[1].name, "Other Player");
   });
 
   test("get_player_overview: platforms, ranks without empty ones, party sizes, operation", async () => {
@@ -461,6 +506,8 @@ describe("unofficial, with login", () => {
   test("get_focus_areas, search_players, get_account_match_history", async () => {
     const c = await connect("login");
     const fa = await call(c, "get_focus_areas", { recent: 1 });
+    assert.deepEqual(fa.ratings_vs_goal.aim, { yours: 34.45, goal: 69.5 });
+    assert.equal(fa.consistency.counts.current, 15);
     assert.deepEqual(fa.focus_areas.map((a: { focusAreaId: string }) => a.focusAreaId), ["b", "a", "ctInferno", "sprayControl"]);
     assert.deepEqual(fa.focus_areas[1].trend.preaim, { higher_is_better: false, recent: 8, earlier: 11, change: -3, matches_recent: 1, matches_earlier: 2 });
     assert.deepEqual(fa.focus_areas[2].trend.ctRoundWinRateInferno, { map: "de_inferno", higher_is_better: true, recent: 75, earlier: 25, change: 50, matches_recent: 1, matches_earlier: 1 });

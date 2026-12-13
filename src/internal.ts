@@ -163,6 +163,26 @@ export class InternalClient {
     return this.get(`/bans/games/${encodeURIComponent(gameId)}`);
   }
 
+  /** Round list of a match's 2D replay (Leetify's 2D viewer): per round ticks, winner, reason and score. */
+  viewerMeta(gameId: string): Promise<Json> {
+    return this.get(`/2d-viewer/timeline/${encodeURIComponent(gameId)}-meta.json`);
+  }
+
+  /** One round of the 2D replay: every player's position, health and equipment per tick, kills, grenades, bomb. About 200 KB. */
+  viewerRound(gameId: string, round: number): Promise<Json> {
+    return this.get(`/2d-viewer/timeline/${encodeURIComponent(gameId)}-r-${round}.json`);
+  }
+
+  /** One player's Leetify Rating of a match per round, split into categories, with their consistency. */
+  ratingBreakdown(gameId: string, steam64: string): Promise<Json> {
+    return this.get(`/games/${encodeURIComponent(gameId)}/leetify-rating/breakdown/${steam64}`);
+  }
+
+  /** Every player's duels against each opponent in a match: kills, deaths, damage, accuracy, reaction time… */
+  matchDuels(gameId: string): Promise<Json> {
+    return this.get(`/head-to-head/games/${encodeURIComponent(gameId)}`);
+  }
+
   /** Opening duel summary per player of one match. */
   openingDuelPlayers(gameId: string): Promise<Json[]> {
     return this.get(`/games/${encodeURIComponent(gameId)}/opening-duels/players`);
@@ -173,6 +193,21 @@ export class InternalClient {
   /** The account's play sessions (matches played in one sitting, with the people it played with). */
   sessions(): Promise<{ sessions: Json[] }> {
     return this.get("/sessions/individual", undefined, true);
+  }
+
+  /** Aim, utility and positioning rating of the account against the goal of its target rank. */
+  dashboardPerformance(): Promise<Json> {
+    return this.get("/dashboard/performance", undefined, true);
+  }
+
+  /** How steady the account's Leetify Rating is (spread per match), recent vs. all of the last 100 matches. */
+  dashboardConsistency(): Promise<Json> {
+    return this.get("/dashboard/consistency", undefined, true);
+  }
+
+  /** The account's clubs with its role and which one is its primary club. */
+  clubsOverview(): Promise<Json> {
+    return this.get("/clubs/overview", undefined, true);
   }
 
   myself(): Promise<Json> {
