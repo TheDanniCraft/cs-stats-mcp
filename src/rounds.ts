@@ -670,22 +670,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   events.sort((a, b) => a.tick - b.tick);
   for (const e of events) delete e.tick;
 
-  // Economy per side: what the team had before and after the buy. A pistol round: everyone starts with at most
-  // $1000 (after a lost round there is at least $1400). The first frame can still show the last round's weapons.
-  const starts = Object.entries(players).map(([id, p]) => p.frames[(ticksOf.get(id) ?? [])[0]] ?? {});
-  const pistolRound = starts.length > 0 && starts.every((f: Json) => f.currentMoney !== undefined && f.currentMoney <= 1000);
-  const economy: Record<string, { money_at_start: number; money_after_buy: number }> = {};
-  for (const p of lineup) {
-    if (!p.side) continue;
-    const e = (economy[p.side] ??= { money_at_start: 0, money_after_buy: 0 });
-    e.money_at_start += p.money_at_start ?? 0;
-    e.money_after_buy += p.money_after_buy ?? 0;
-  }
-
   return {
     map,
-    ...(pistolRound ? { round_type: "pistol round" } : {}),
-    ...(only ? {} : { economy }),
     callouts: hulls
       ? `CS2 place names; ${cal!.method === "official radar data" ? "positions converted with Valve's radar data of the map" : `the radar position was worked out from the players' positions and the map's ${cal!.method === "navigation mesh" ? "navigation mesh (to a few units)" : "callout volumes only (to some tens of units: place names near a border can be off)"}`}; 'toward'/'watching' (where a player looked) ignore smaller walls and boxes, so they are approximate`
       : opts.hulls?.length
