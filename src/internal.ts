@@ -307,6 +307,11 @@ export class InternalClient {
     return this.get(`/games/${encodeURIComponent(gameId)}/your-match`, undefined, true);
   }
 
+  /** The account's collected achievements (aces, clutches, ninja defuses, win streaks…): best value per type, how rare, how often received. */
+  collectibles(steam64: string): Promise<Json> {
+    return this.get(`/collectible-achievements/best-by-type/${steam64}`, undefined, true);
+  }
+
   searchUsers(query: string): Promise<Json[]> {
     return this.post("/search/users", { query }, true);
   }

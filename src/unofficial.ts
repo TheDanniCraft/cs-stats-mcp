@@ -667,16 +667,21 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get focus areas",
       summary: "The Leetify account's focus areas: the skills Leetify suggests improving (e.g. counter-strafing, crosshair placement, CT side on Inferno), with current and goal score, and the goal rank.",
-      details: "userScore and goalScore are 0-100; userImportance says how much the area matters for this player (higher = more). deficitSkillIds are Leetify's internal names of the weak skills.",
-      inputSchema: {},
+      details: `userScore and goalScore are 0-100; userImportance says how much the area matters for this player (higher = more). deficitSkillIds are Leetify's internal names of the weak skills. "trend" (computed by this server from Leetify's per-match values of the last 100 matches) shows per weak skill the average of the most recent matches against the matches before them, so you can tell whether the player is improving: "recent" vs "earlier" and "change" (recent minus earlier). Map areas (e.g. ctInferno, flashesMirage) only count matches on that map; with few of them, the newer half is compared with the older half. Units as Leetify sends them: round win rates, success and *Ratio/*Percentage values are percentages 0-100, preaim degrees, utilityOnDeathAvg money ($), sprayAccuracy<Weapon> a 0-1 share, flashbangScore Leetify's flash score, totalGrenadesThrownPerRound grenades per round; "higher_is_better" says which direction is an improvement. ${COMPUTED_NOTE}`,
+      inputSchema: { recent: z.number().int().min(1).max(50).optional().describe("How many of the newest matches count as recent (default 20); the rest of the last 100 are the comparison.") },
     },
-    async () => {
-      const f = await internal!.focusAreas();
+    async ({ recent }) => {
+      const [f, hist] = await Promise.all([internal!.focusAreas(), internal!.focusAreaHistory().catch(() => null)]);
+      const games: Json[] = hist?.playerStats ?? [];
       return {
         goal_rank: f.goalRank ?? null,
+        matches_in_history: games.length,
         focus_areas: [...(f.activeFocusAreas ?? [])]
           .sort((a: Json, b: Json) => b.userImportance - a.userImportance)
-          .map((a: Json) => ({ focusAreaId: a.focusAreaId, userScore: a.userScore, goalScore: a.goalScore, userImportance: a.userImportance, deficitSkillIds: a.deficitSkillIds, updatedAt: a.updatedAt })),
+          .map((a: Json) => ({
+            focusAreaId: a.focusAreaId, userScore: a.userScore, goalScore: a.goalScore, userImportance: a.userImportance, deficitSkillIds: a.deficitSkillIds, updatedAt: a.updatedAt,
+            trend: games.length ? Object.fromEntries((a.deficitSkillIds ?? []).map((sk: string) => [sk, skillTrend(games, a.focusAreaId, sk, recent ?? 20)])) : null,
+          })),
       };
     },
   );
@@ -1224,6 +1229,61 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
   );
 
   tool(
+    "get_achievements",
+    "login",
+    {
+      title: "Get achievement collection",
+      summary: "The account's collected Leetify achievements (about 60 types: aces, 1vX wins, ninja defuses, god flashes, win streaks, wallbangs, noscopes, best ratings…): the best one per type, its tier (how rare) and how often each tier was received.",
+      details: 'value is in the unit of its type (ratings and accuracies as Leetify stores them: accuracies 0-1, leetify ratings raw, crosshair_placement degrees, ttd milliseconds, counts as numbers). tier is Leetify\'s tier (variant) of the best one; received_by_tier counts how many the account got per tier. Judging by those counts, tier 0 is the rarest and 4 the most common. isPersonalBestInSeason marks a best of the current season.',
+      inputSchema: {},
+    },
+    async () => {
+      const id = await steam64(undefined);
+      const data = await internal!.collectibles(id);
+      return {
+        steam64_id: id,
+        achievements: (data.achievements ?? []).map((a: Json) => ({
+          type: a.type, value: a.value, secondaryValue: a.secondaryValue, tier: a.variant, received_by_tier: a.receivedByRarity, rounds: a.roundNumbers,
+          map_name: a.mapName, data_source: a.dataSource, game_id: a.gameId, finished_at: a.gameFinishedAt, isPersonalBestInSeason: a.isPersonalBestInSeason,
+        })),
+      };
+    },
+  );
+
+  tool(
+    "get_duel_trends",
+    "login",
+    {
+      title: "Get opening, trade and clutch trends",
+      summary: "How the player's opening duels (overall, CT and T side), trades and clutches develop: the average of the most recent matches against the matches before them, out of the last 100.",
+      details: `Computed by this server from Leetify's per-match values (only matches where the value exists count, so clutch values average over matches that had such a clutch). Units as Leetify sends them: *Percentage and *SuccessRate values are percentages 0-100; *Conversion values are 0-1 shares (kill conversion: rounds won after the player's opening kill; death conversion: rounds lost after their opening death); *OpeningRating is Leetify's opening rating ×100; *PerRound values are per round. "change" is recent minus earlier. ${COMPUTED_NOTE}`,
+      inputSchema: { recent: z.number().int().min(1).max(50).optional().describe("How many of the newest matches count as recent (default 20).") },
+    },
+    async ({ recent }) => {
+      const games: Json[] = (await internal!.focusAreaHistory()).playerStats ?? [];
+      if (!games.length) throw new LeetifyError("Leetify has no match history for this account yet.");
+      const n = recent ?? 20;
+      const pick = (fields: string[]) => Object.fromEntries(fields.map((k) => [k, splitTrend(games, (g) => g[k], n)]));
+      const opening = (p: string) => [`${p}OpeningDuelAttemptsPercentage`, `${p}OpeningDuelSuccessPercentage`, `${p}OpeningDuelTradePercentage`, `${p}OpeningKillConversion`, `${p}OpeningDeathConversion`, `${p}OpeningAggressionSuccessRate`].map((k) => (p ? k : k[0].toLowerCase() + k.slice(1)));
+      return {
+        matches: games.length,
+        recent_matches: Math.min(n, games.length),
+        opening_duels: {
+          overall: pick(opening("")),
+          ct: pick([...opening("ct"), "ctOpeningRating"]),
+          t: pick([...opening("t"), "tOpeningRating"]),
+        },
+        trades: pick(["tradeKillsSuccessPercentage", "tradeKillAttemptsPercentage", "tradeKillOpportunitiesPerRound", "tradedDeathsSuccessPercentage", "tradedDeathAttemptsPercentage", "tradedDeathsOpportunitiesPerRound"]),
+        clutches: pick(["playerClutch1v1WinPercentage", "playerClutch1v2WinPercentage", "playerClutch1v1KillsPercentage", "playerClutch1v2KillsPercentage", "playerClutch1v3KillsPercentage", "playerClutch1v4KillsPercentage", "playerClutch1v5KillsPercentage"]),
+        rounds: {
+          ct_round_win_rate: splitTrend(games, (g) => pct(g.ctRoundsWon, g.ctRoundsLost), n),
+          t_round_win_rate: splitTrend(games, (g) => pct(g.tRoundsWon, g.tRoundsLost), n),
+        },
+      };
+    },
+  );
+
+  tool(
     "get_gear",
     "login",
     {
@@ -1377,6 +1437,41 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
 }
 
 // ── Shaping helpers ──────────────────────────────────────────────────────────
+
+const pct = (won: unknown, lost: unknown) => (typeof won === "number" && typeof lost === "number" && won + lost > 0 ? (won / (won + lost)) * 100 : undefined);
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** Average of the newest `recent` matches against the rest (games come newest first); missing values are skipped. */
+function splitTrend(games: Json[], value: (g: Json) => unknown, recent: number) {
+  const avg = (gs: Json[]) => {
+    const xs = gs.map(value).filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+    return xs.length ? { avg: round3(xs.reduce((a, b) => a + b, 0) / xs.length), matches: xs.length } : null;
+  };
+  const r = avg(games.slice(0, recent));
+  const e = avg(games.slice(recent));
+  return { recent: r?.avg ?? null, earlier: e?.avg ?? null, change: r && e ? round3(r.avg - e.avg) : null, matches_recent: r?.matches ?? 0, matches_earlier: e?.matches ?? 0 };
+}
+
+/** Weapon names in Leetify's focus-area skill IDs (sprayAccuracyAk47…) → weapon keys of the per-match weapon stats. */
+const SKILL_WEAPONS: Record<string, string> = { ak47: "weapon_ak47", m4a4: "weapon_m4a1", m4a1s: "weapon_m4a1_silencer" };
+const LOWER_IS_BETTER = new Set(["preaim", "utilityOnDeathAvg", "reactionTime", "timeToKill"]);
+
+/** Trend of one weak skill of a focus area, on the area's map if it has one (ctInferno, flashesMirage…). */
+function skillTrend(games: Json[], areaId: string, skill: string, recent: number) {
+  const areaMap = /^(?:ct|t|flashes)([A-Z][a-z0-9]+)$/.exec(areaId)?.[1];
+  const side = /^(ct|t)RoundWinRate([A-Z][a-z0-9]+)$/.exec(skill);
+  const spray = /^sprayAccuracy(\w+)$/.exec(skill);
+  const map = side?.[2] ?? areaMap;
+  const pool = map ? games.filter((g) => g.mapName === `de_${map.toLowerCase()}`) : games;
+  const value = side
+    ? (g: Json) => (side[1] === "ct" ? pct(g.ctRoundsWon, g.ctRoundsLost) : pct(g.tRoundsWon, g.tRoundsLost))
+    : spray
+      ? (g: Json) => g.weaponStats?.[SKILL_WEAPONS[spray[1].toLowerCase()] ?? ""]?.sprayAccuracy
+      : (g: Json) => g[skill];
+  // Few matches on one map: compare the newer half with the older half instead.
+  const n = map ? Math.max(1, Math.min(recent, Math.floor(pool.length / 2))) : recent;
+  return { ...(map ? { map: `de_${map.toLowerCase()}` } : {}), higher_is_better: !LOWER_IS_BETTER.has(skill), ...splitTrend(pool, value, n) };
+}
 
 /** Rounds won per team (keyed by the team the players started on), from the players' rounds won. */
 function teamScores(g: Json): Record<string, number> | number[] | undefined {

@@ -94,7 +94,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     const send = (status: number, data: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const p = url.pathname.replace(/^\/api/, "");
     const loggedIn = req.headers.authorization === `Bearer ${TOKEN}`;
-    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|sessions\/|pmj\/|games\/[^/]+\/(timelines\/|replay-url|your-match)|profile\/id\/[^/]+\/gear|profile\/[^/]+\/(quick-comparison|recent-games\/(?!5v5$|available-data-sources$)))/.test(p);
+    const needsLogin = /^\/(myself|general-data|v2\/|focus-areas|search\/users|maps\/|user\/|clubs?\/|grenades\/|collectible-achievements\/|sessions\/|pmj\/|games\/[^/]+\/(timelines\/|replay-url|your-match)|profile\/id\/[^/]+\/gear|profile\/[^/]+\/(quick-comparison|recent-games\/(?!5v5$|available-data-sources$)))/.test(p);
     if (needsLogin && !loggedIn) return send(401, "Unauthorized");
 
     if (p === `/profile/${ME}/browser-extension-summary`) return send(200, summary);
@@ -221,7 +221,13 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     }
     if (p === "/focus-areas/stats/history") {
       const w = (shots: number, hits: number, head: number) => ({ shotsFired: shots, shotsHitFoe: hits, shotsFiredEnemySpotted: shots, shotsHitEnemySpotted: hits, accuracyHead: head, counterStrafingShotsAll: 10, counterStrafingShotsGood: 5 });
-      return send(200, { playerStats: [{ gameFinishedAt: "2026-01-02T20:00:00.000Z", weaponStats: { weapon_ak47: w(100, 20, 0.1) } }, { gameFinishedAt: "2026-01-01T20:00:00.000Z", weaponStats: { weapon_ak47: w(300, 60, 0.2), weapon_famas: w(10, 1, 0) } }] });
+      return send(200, {
+        playerStats: [
+          { gameFinishedAt: "2026-01-03T20:00:00.000Z", mapName: "de_inferno", ctRoundsWon: 9, ctRoundsLost: 3, tRoundsWon: 1, tRoundsLost: 0, preaim: 8, ctOpeningDuelSuccessPercentage: 60, ctOpeningRating: -2, tradeKillsSuccessPercentage: 50, playerClutch1v1WinPercentage: 100, weaponStats: { weapon_ak47: { ...w(50, 10, 0.1), sprayAccuracy: 40 } } },
+          { gameFinishedAt: "2026-01-02T20:00:00.000Z", mapName: "de_mirage", ctRoundsWon: 2, ctRoundsLost: 10, preaim: 10, ctOpeningDuelSuccessPercentage: 20, tradeKillsSuccessPercentage: 30, playerClutch1v1WinPercentage: null, weaponStats: { weapon_ak47: w(100, 20, 0.1) } },
+          { gameFinishedAt: "2026-01-01T20:00:00.000Z", mapName: "de_inferno", ctRoundsWon: 3, ctRoundsLost: 9, preaim: 12, ctOpeningDuelSuccessPercentage: 40, ctOpeningRating: -6, tradeKillsSuccessPercentage: 10, playerClutch1v1WinPercentage: 0, weaponStats: { weapon_ak47: { ...w(300, 60, 0.2), sprayAccuracy: 20 }, weapon_famas: w(10, 1, 0) } },
+        ],
+      });
     }
     if (p === "/maps/de_nuke") {
       const ev = (team: number, d: number) => ({ teamNumber: team, position: { x: 0, y: 0, z: 0 }, enemyPosition: { x: d, y: 0, z: 0 } });
@@ -266,7 +272,8 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     }
     if (p === "/grenades/flashes/blinded") return send(200, { blinded: [{ teamNumber: 2, grenadeFlash: { teamNumber: 3 } }, { teamNumber: 2, grenadeFlash: { teamNumber: 2 } }] });
     if (p === "/v2/games/history") return send(200, { games: [{ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", score: [6, 13], playerStats: [{ steam64Id: ME, hltvRating: 1.2, collectibleAchievements: { 1: 1 }, ctRoundsWon: 5, tRoundsWon: 8, ctRoundsLost: 2, tRoundsLost: 4 }] }] });
-    if (p === "/focus-areas") return send(200, { goalRank: { skillLevel: 15000 }, activeFocusAreas: [{ focusAreaId: "a", userImportance: 10 }, { focusAreaId: "b", userImportance: 50 }] });
+    if (p === "/focus-areas") return send(200, { goalRank: { skillLevel: 15000 }, activeFocusAreas: [{ focusAreaId: "a", userImportance: 10, deficitSkillIds: ["preaim"] }, { focusAreaId: "b", userImportance: 50, deficitSkillIds: [] }, { focusAreaId: "ctInferno", userImportance: 5, deficitSkillIds: ["ctRoundWinRateInferno"] }, { focusAreaId: "sprayControl", userImportance: 1, deficitSkillIds: ["sprayAccuracyAk47"] }] });
+    if (p === `/collectible-achievements/best-by-type/${ME}`) return send(200, { username: "Test Player", achievements: [{ type: "aces", value: 1, variant: 4, receivedByRarity: { 4: 2 }, mapName: "de_nuke", gameId: GAME, gameFinishedAt: "2026-01-01T20:00:00.000Z", steam64Id: ME, id: "x" }], personalBests: [] });
     if (p === "/search/users" && req.method === "POST") return send(200, [{ nickname: "found", steam64Id: OTHER, userId: "u1", verifiedPro: false }]);
     send(404, "Could not find whatever was looked for");
   });

@@ -58,7 +58,7 @@ const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_rec
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
   "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
-  "get_head_to_head", "get_match_vs_average", "get_gear", "get_match_replay", "get_sessions",
+  "get_head_to_head", "get_match_vs_average", "get_achievements", "get_duel_trends", "get_gear", "get_match_replay", "get_sessions",
 ];
 
 describe("turned off", () => {
@@ -313,7 +313,7 @@ describe("unofficial, with login", () => {
     const data = await call(await connect("login"), "get_weapon_stats");
     const ak = data.weapons[0];
     assert.equal(ak.weapon, "weapon_ak47");
-    assert.deepEqual([ak.matches, ak.shotsFired, ak.accuracy, ak.accuracyHead, ak.counterStrafingShotsGoodRatio], [2, 400, 0.2, 0.175, 0.5]);
+    assert.deepEqual([ak.matches, ak.shotsFired, ak.accuracy, ak.accuracyHead, ak.counterStrafingShotsGoodRatio], [3, 450, 0.2, 0.1667, 0.5]);
     assert.equal(data.weapons[1].weapon, "weapon_famas");
   });
 
@@ -457,7 +457,20 @@ describe("unofficial, with login", () => {
 
   test("get_focus_areas, search_players, get_account_match_history", async () => {
     const c = await connect("login");
-    assert.deepEqual((await call(c, "get_focus_areas")).focus_areas.map((a: { focusAreaId: string }) => a.focusAreaId), ["b", "a"]);
+    const fa = await call(c, "get_focus_areas", { recent: 1 });
+    assert.deepEqual(fa.focus_areas.map((a: { focusAreaId: string }) => a.focusAreaId), ["b", "a", "ctInferno", "sprayControl"]);
+    assert.deepEqual(fa.focus_areas[1].trend.preaim, { higher_is_better: false, recent: 8, earlier: 11, change: -3, matches_recent: 1, matches_earlier: 2 });
+    assert.deepEqual(fa.focus_areas[2].trend.ctRoundWinRateInferno, { map: "de_inferno", higher_is_better: true, recent: 75, earlier: 25, change: 50, matches_recent: 1, matches_earlier: 1 });
+    assert.equal(fa.focus_areas[3].trend.sprayAccuracyAk47.recent, 40);
+    assert.equal(fa.focus_areas[3].trend.sprayAccuracyAk47.earlier, 20);
+    const d = await call(c, "get_duel_trends", { recent: 1 });
+    assert.equal(d.matches, 3);
+    assert.deepEqual(d.opening_duels.ct.ctOpeningDuelSuccessPercentage, { recent: 60, earlier: 30, change: 30, matches_recent: 1, matches_earlier: 2 });
+    assert.deepEqual(d.opening_duels.ct.ctOpeningRating, { recent: -2, earlier: -6, change: 4, matches_recent: 1, matches_earlier: 1 });
+    assert.equal(d.clutches.playerClutch1v1WinPercentage.matches_earlier, 1);
+    assert.equal(d.rounds.ct_round_win_rate.recent, 75);
+    const ach = await call(c, "get_achievements");
+    assert.deepEqual(ach.achievements[0], { type: "aces", value: 1, tier: 4, received_by_tier: { 4: 2 }, map_name: "de_nuke", game_id: "g1", finished_at: "2026-01-01T20:00:00.000Z" });
     const before = internal.requests.length;
     assert.equal((await call(c, "search_players", { query: "found" }))[0].steam64Id, OTHER);
     assert.deepEqual(JSON.parse(internal.requests[before].body!), { query: "found" });
