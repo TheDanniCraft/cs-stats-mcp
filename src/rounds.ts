@@ -218,6 +218,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     // a grenade flying into the player (a flash or smoke to the head does a little damage)
     for (const x of thrown) {
       const p = x.frames[tick] ?? x.frames[tick - 1];
+      // an HE at the end of its flight is the explosion, not a hit by the grenade itself
+      if (x.kind === "weapon_hegrenade" && tick >= x.endTick - rate / 2) continue;
       if (p && x.thrower !== id && Math.hypot(p[0] - v[0], p[1] - v[1]) * scale < IMPACT_REACH && Math.abs(p[2] - v[2]) < 96)
         return { by: x.thrower, weapon: `${GRENADE_NAMES[x.kind] ?? "grenade"} impact` };
     }
@@ -233,7 +235,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     }
     if (best) return { by: best.by, weapon: best.weapon ? short(best.weapon) : null };
     for (const n of byTeam) {
-      if (n.type === "HE grenade" && tick >= n.g.startTick - 2 && tick <= n.g.startTick + rate / 2 && Math.hypot(n.g.position[0] - v[0], n.g.position[1] - v[1]) * scale < HE_REACH)
+      if (n.type === "HE grenade" && tick >= n.g.startTick - rate / 2 && tick <= n.g.startTick + rate / 2 && Math.hypot(n.g.position[0] - v[0], n.g.position[1] - v[1]) * scale < HE_REACH)
         return { by: n.from?.thrower ?? null, weapon: "HE grenade" };
     }
     if (fell(id, tick) >= FALL) return { by: null, weapon: "fall" };
@@ -408,8 +410,9 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
       event: type,
       side: side(g.teamNumber),
       thrower: from ? name(from.thrower) : null,
-      // where the thrower stood (the flight's first frame is already in the air)
-      thrown_from: from ? spot(aim?.position ?? from.start) : null,
+      // when and where it left the hand; the thrower stands on the ground, so their place is named like in "path"
+      ...(from ? { thrown_s: at(from.startTick) } : {}),
+      thrown_from: from ? place(aim?.position ?? from.start) : null,
       ...(aim && hulls ? { aimed_toward: toward(aim.position, aim.yaw) } : {}),
       ...(from?.bounced ? { bounced: true } : {}),
       // flashes and HEs go off where the fuse ends, often in the air; smokes, molotovs and decoys land first

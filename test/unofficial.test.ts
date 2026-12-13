@@ -190,7 +190,7 @@ describe("unofficial, no login", () => {
     assert.deepEqual(r.events, [
       { t: -2, event: "spawned with the bomb", by: "Test Player", place: "T Spawn" },
       { t: 1, event: "bomb dropped", by: "Test Player", place: "T Spawn", came_to_rest_at: "T Spawn" },
-      { t: 1.9, event: "smoke", side: "T", thrower: "Test Player", thrown_from: "T Spawn", aimed_toward: ["T Spawn", "Ramp"], landed_at: "Ramp", lasted_s: 18 },
+      { t: 1.9, event: "smoke", side: "T", thrower: "Test Player", thrown_s: 1.1, thrown_from: "T Spawn", aimed_toward: ["T Spawn", "Ramp"], landed_at: "Ramp", lasted_s: 18 },
       { t: 2.1, event: "shooting", by: "Test Player", side: "T", weapon: "glock", shots: 1, place: "T Spawn", toward: ["T Spawn", "Ramp"] },
       { t: 2.4, event: "damage", victim: "Other Player", victim_side: "CT", victim_place: "Ramp", by: "Test Player", by_place: "T Spawn", weapon: "glock", damage: 27, health_after: 73 },
       { t: 3, event: "bomb picked up", by: "Test Player", place: "T Spawn" },
