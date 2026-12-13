@@ -53,7 +53,11 @@ const game = {
   details: { serverName: "test server", tickrate: 64, gameMode: null, mpMaxrounds: 24, surrenderedByInitialTeamNumber: null },
   winRateForecasts: [{ initialTeamNumber: 2, winProbability: 40, loseProbability: 57, tieProbability: 3, teamAvgRank: 12000, expectedRoundDiff: -1 }],
   parties: [{ party: 0, steam64Id: ME }, { party: 0, steam64Id: "76561190000000003" }],
-  playerStats: [line(OTHER, 3, { leetifyRating: 0.01 }), line(ME, 2), line("76561190000000003", 2, { leetifyRating: 0.05 })],
+  playerStats: [
+    line(OTHER, 3, { leetifyRating: 0.01, ctRoundsWon: 6, tRoundsWon: 5, ctRoundsLost: 7, tRoundsLost: 6 }),
+    line(ME, 2, { ctRoundsWon: 7, tRoundsWon: 6, ctRoundsLost: 5, tRoundsLost: 6 }),
+    line("76561190000000003", 2, { leetifyRating: 0.05, ctRoundsWon: 7, tRoundsWon: 6, ctRoundsLost: 5, tRoundsLost: 6 }),
+  ],
   matchmakingGameStats: [{ id: "x", gameId: GAME, steam64Id: ME, rank: 13214, oldRank: 12860, rankType: 11, rankChanged: true }],
   openingDuelPlayerStats: [{ steam64Id: ME, openingDuelAttemptsPercentage: 0.2, openingDuelSuccessPercentage: 0.5 }],
   faceitGameStats: [], esplayGameStats: [{ id: "e", gameId: GAME, steam64Id: ME, gameFinishedAt: "x", game: null, esplayElo: 1500 }],
@@ -153,7 +157,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       });
     }
     if (p === "/sessions/individual") {
-      return send(200, { sessions: [{ startedAt: "2026-01-01T19:00:00.000Z", duration: 3600, dataSource: "matchmaking", matchResults: { win: 1, loss: 0, tie: 0 }, games: [{ id: GAME, mapName: "de_mirage", score: [13, 11], playerStats: [{ hltvRating: 1.2, collectibleAchievements: {} }] }], players: [{ name: "Test Player", steam64Id: ME, rank: 13000, rankChange: 120, totalLeetifyRating: { value: 0.04, avg: 0.01 }, steamAvatarUrl: "x" }], highlights: [] }, { startedAt: "2025-12-30T19:00:00.000Z", games: [], players: [] }] });
+      return send(200, { sessions: [{ startedAt: "2026-01-01T19:00:00.000Z", duration: 3600, dataSource: "matchmaking", matchResults: { win: 1, loss: 0, tie: 0 }, games: [{ id: GAME, mapName: "de_mirage", score: [6, 13], playerStats: [{ hltvRating: 1.2, collectibleAchievements: {}, ctRoundsWon: 5, tRoundsWon: 8, ctRoundsLost: 2, tRoundsLost: 4 }] }], players: [{ name: "Test Player", steam64Id: ME, rank: 13000, rankChange: 120, totalLeetifyRating: { value: 0.04, avg: 0.01 }, steamAvatarUrl: "x" }], highlights: [] }, { startedAt: "2025-12-30T19:00:00.000Z", games: [], players: [] }] });
     }
     if (p === "/v2/aim/by-periods") {
       const g = (aim: number, reactionTime: number) => ({ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", playerStats: { aimRating: aim, reactionTime } });
@@ -196,7 +200,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     }
     if (p === "/grenades/flashes/blinded") return send(200, { blinded: [{ teamNumber: 2, grenadeFlash: { teamNumber: 3 } }, { teamNumber: 2, grenadeFlash: { teamNumber: 2 } }] });
     if (p === `/collectible-achievements/best-by-type/${ME}`) return send(200, { personalBests: [{ type: "adr", value: 150.2, mapName: "de_nuke", gameId: GAME, gameFinishedAt: "2026-01-01T20:00:00.000Z" }], achievements: [] });
-    if (p === "/v2/games/history") return send(200, { games: [{ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", score: [13, 11], playerStats: [{ steam64Id: ME, hltvRating: 1.2, collectibleAchievements: { 1: 1 } }] }] });
+    if (p === "/v2/games/history") return send(200, { games: [{ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", score: [6, 13], playerStats: [{ steam64Id: ME, hltvRating: 1.2, collectibleAchievements: { 1: 1 }, ctRoundsWon: 5, tRoundsWon: 8, ctRoundsLost: 2, tRoundsLost: 4 }] }] });
     if (p === "/focus-areas") return send(200, { goalRank: { skillLevel: 15000 }, activeFocusAreas: [{ focusAreaId: "a", userImportance: 10 }, { focusAreaId: "b", userImportance: 50 }] });
     if (p === "/search/users" && req.method === "POST") return send(200, [{ nickname: "found", steam64Id: OTHER, userId: "u1", verifiedPro: false }]);
     send(404, "Could not find whatever was looked for");

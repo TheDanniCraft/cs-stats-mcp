@@ -129,6 +129,8 @@ describe("unofficial, no login", () => {
   test("get_match_details: forecasts, parties, ranks, platforms", async () => {
     const data = await call(await connect("on"), "get_match_details", { game_id: "g1", include_rounds: true });
     assert.equal(data.forecasts[0].winProbability, 40);
+    assert.deepEqual(data.score, { started_t: 13, started_ct: 11 }); // not Leetify's teamScores order
+    assert.equal(data.team_scores, undefined);
     assert.deepEqual(data.parties, [[{ steam64Id: ME, name: "Test Player" }, { steam64Id: "76561190000000003", name: "Other Player" }]]);
     const me = data.players.find((p: { steam64Id: string }) => p.steam64Id === ME);
     assert.deepEqual(me.rank, { rank: 13214, oldRank: 12860, rankType: 11, rankChanged: true });
@@ -303,6 +305,7 @@ describe("unofficial, with login", () => {
     const ss = await call(c, "get_sessions", { sessions: 1 });
     assert.equal(ss.length, 1);
     assert.equal(ss[0].matches[0].hltvRating, 1.2);
+    assert.deepEqual([ss[0].matches[0].team_score, ss[0].matches[0].enemy_score], [13, 6]);
     assert.equal(ss[0].matches[0].collectibleAchievements, undefined);
     assert.deepEqual(ss[0].players[0].totalLeetifyRating, { value: 0.04, avg: 0.01 });
     assert.equal(ss[0].players[0].steamAvatarUrl, undefined);
@@ -351,7 +354,7 @@ describe("unofficial, with login", () => {
     assert.deepEqual(data.members[0].ranks, [{ type: "premier", skillLevel: 13214 }]);
     assert.deepEqual(data.week.players.map((p: { steam64Id: string }) => p.steam64Id), [OTHER, ME]);
     assert.equal(data.map_stats.filters, undefined);
-    assert.deepEqual(data.records[0], { stat: "kills", value: 35, map: "de_nuke", steamNickname: "Test Player", steam64Id: ME, matchResult: "win", scores: [13, 7], gameId: "g1", gameFinishedAt: "2026-01-01T20:00:00.000Z" });
+    assert.deepEqual(data.records[0], { stat: "kills", value: 35, map: "de_nuke", steamNickname: "Test Player", steam64Id: ME, matchResult: "win", gameId: "g1", gameFinishedAt: "2026-01-01T20:00:00.000Z" });
   });
 
   test("get_focus_areas, search_players, get_account_match_history", async () => {
@@ -363,6 +366,8 @@ describe("unofficial, with login", () => {
     const h = await call(c, "get_account_match_history");
     assert.equal(h[0].hltvRating, 1.2);
     assert.equal(h[0].collectibleAchievements, undefined);
+    // Leetify's score pair [6, 13] isn't ordered by team: the score comes from the player's rounds
+    assert.deepEqual([h[0].team_score, h[0].enemy_score, h[0].score], [13, 6, undefined]);
   });
 
   test("an expired token gets a clear message", async () => {

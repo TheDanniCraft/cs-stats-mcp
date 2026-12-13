@@ -112,7 +112,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get match details (extended)",
       summary: "Everything Leetify's match page knows about one match: the win chances before the match, team average ranks, premades (parties), each player's rank before and after, and per player HLTV rating, KAST, first bullet accuracy, time to kill, opening duels, trades and more.",
-      details: `"forecasts": winProbability/loseProbability/tieProbability are 0-100 percentages, teamAvgRank is the team's average CS Rating, expectedRoundDiff the expected round difference. "parties" groups players who queued together. "ranks" per player: rank and oldRank (Premier CS Rating or skill group). "platform_stats" holds FACEIT/Esplay/GamersClub/Perfect World/Renown/Wingman data where the match has it. include_rounds adds Leetify's per-round data (often empty). full=true returns the raw object (large). ${INTERNAL_UNITS}`,
+      details: `"score" gives the rounds won per team, by the team number the players started on (started_t = the team with initialTeamNumber 2, started_ct = 3, see "players"). "forecasts": winProbability/loseProbability/tieProbability are 0-100 percentages, teamAvgRank is the team's average CS Rating, expectedRoundDiff the expected round difference. "parties" groups players who queued together. "ranks" per player: rank and oldRank (Premier CS Rating or skill group). "platform_stats" holds FACEIT/Esplay/GamersClub/Perfect World/Renown/Wingman data where the match has it. include_rounds adds Leetify's per-round data (often empty). full=true returns the raw object (large). ${INTERNAL_UNITS}`,
       inputSchema: {
         game_id: gameId,
         include_rounds: z.boolean().optional().describe("Add Leetify's per-round data (gamePlayerRoundSkeletonStats), if the match has it."),
@@ -127,7 +127,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         finished_at: g.finishedAt,
         data_source: g.dataSource,
         map_name: g.mapName,
-        team_scores: g.teamScores,
+        score: teamScores(g),
         server: g.details
           ? { serverName: g.details.serverName, tickrate: g.details.tickrate, gameMode: g.details.gameMode, mpMaxrounds: g.details.mpMaxrounds, surrenderedByInitialTeamNumber: g.details.surrenderedByInitialTeamNumber }
           : null,
@@ -561,7 +561,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
             .map((p: Json) => ({ steamNickname: p.steamNickname, steam64Id: p.steam64Id, leetifyRating: p.leetifyRating, ranks: ranked(p.ranks) })),
         },
         records: bests
-          ? (bests.clubBests ?? []).map((b: Json) => ({ stat: b.skillId, value: b.value, map: b.mapName, steamNickname: b.steamNickname, steam64Id: b.steam64Id, matchResult: b.matchResult, scores: b.scores, gameId: b.gameId, gameFinishedAt: b.gameFinishedAt }))
+          ? (bests.clubBests ?? []).map((b: Json) => ({ stat: b.skillId, value: b.value, map: b.mapName, steamNickname: b.steamNickname, steam64Id: b.steam64Id, matchResult: b.matchResult, gameId: b.gameId, gameFinishedAt: b.gameFinishedAt }))
           : null,
         map_stats: maps ? mapStats : null,
       };
@@ -966,7 +966,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         matchResults: x.matchResults,
         matches: (x.games ?? []).map((g: Json) => {
           const { collectibleAchievements: _c, ...st } = g.playerStats?.[0] ?? {};
-          return { game_id: g.id, finished_at: g.finishedAt, map_name: g.mapName, score: g.score, ...st };
+          return { game_id: g.id, finished_at: g.finishedAt, map_name: g.mapName, ...ownScore(g.score, st), ...st };
         }),
         players: (x.players ?? []).map((p: Json) => ({
           name: p.name, steam64Id: p.steam64Id, matchResults: p.matchResults, totalLeetifyRating: p.totalLeetifyRating,
@@ -1005,13 +1005,35 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       const { games } = await internal!.gamesHistory();
       return (games ?? []).slice(0, matches ?? 20).map((g: Json) => {
         const { steam64Id, collectibleAchievements: _a, ...s } = g.playerStats?.[0] ?? {};
-        return { game_id: g.id, finished_at: g.finishedAt, data_source: g.dataSource, map_name: g.mapName, score: g.score, steam64Id, ...s };
+        return { game_id: g.id, finished_at: g.finishedAt, data_source: g.dataSource, map_name: g.mapName, ...ownScore(g.score, s), steam64Id, ...s };
       });
     },
   );
 }
 
 // ── Shaping helpers ──────────────────────────────────────────────────────────
+
+/** Rounds won per team (keyed by the team the players started on), from the players' rounds won. */
+function teamScores(g: Json): Record<string, number> | number[] | undefined {
+  const out: Record<string, number> = {};
+  for (const p of g.playerStats ?? []) {
+    const team = p.initialTeamNumber;
+    const won = (p.ctRoundsWon ?? NaN) + (p.tRoundsWon ?? NaN);
+    if ((team === 2 || team === 3) && Number.isFinite(won) && out[`team_${team}`] === undefined) out[`team_${team}`] = won;
+  }
+  return out.team_2 !== undefined && out.team_3 !== undefined ? { started_t: out.team_2, started_ct: out.team_3 } as Record<string, number> : g.teamScores;
+}
+
+/**
+ * The final score from the player's side. Leetify's "score" pair is not ordered
+ * by the player's team, so it comes from the player's rounds won and lost.
+ */
+function ownScore(score: number[] | undefined, st: Json): { team_score: number; enemy_score: number } | { score: number[] | undefined } {
+  const n = (k: string) => (typeof st?.[k] === "number" ? st[k] : NaN);
+  const won = n("ctRoundsWon") + n("tRoundsWon");
+  const lost = n("ctRoundsLost") + n("tRoundsLost");
+  return Number.isFinite(won) && Number.isFinite(lost) ? { team_score: won, enemy_score: lost } : { score };
+}
 
 /** Drops avatar and image URLs, which only cost tokens. */
 /** Recap sections that aren't stats (and change from year to year): left out of get_annual_recap. */
