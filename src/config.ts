@@ -45,8 +45,6 @@ export interface Config {
   navMeshUrl: string;
   /** Token required by the HTTP endpoint (Bearer header or ?token=). Strongly recommended when the server holds a key. */
   authToken?: string;
-  /** FACEIT Data API key (FACEIT_API_KEY), for the FACEIT Elo tracking. */
-  faceitApiKey?: string;
   /** SQLite file that keeps the FACEIT Elo (FACEIT_ELO_DB); set, it turns the FACEIT Elo tracking on. */
   faceitEloDb?: string;
 }
@@ -130,14 +128,7 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     throw new Error("LEETIFY_SESSION_TOKEN needs LEETIFY_STEAM64_ID: the login tools show one account's private data, so they only run on a personal instance with that player configured.");
   }
 
-  const faceitApiKey = str("FACEIT_API_KEY")?.replace(/^Bearer\s+/i, "");
   const faceitEloDb = str("FACEIT_ELO_DB");
-  if (faceitEloDb && !faceitApiKey) {
-    throw new Error("FACEIT_ELO_DB needs FACEIT_API_KEY (a FACEIT Data API key from developers.faceit.com): it reads the current Elo from FACEIT's official API.");
-  }
-  if (faceitEloDb && !defaultPlayer) {
-    throw new Error("FACEIT_ELO_DB needs LEETIFY_STEAM64_ID: the FACEIT Elo tracking keeps one player's Elo, so it only runs on a personal instance with that player configured.");
-  }
 
   return {
     apiKey,
@@ -156,7 +147,6 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     calloutsUrl: calloutsUrl(),
     mapDataUrl: mapDataUrl(),
     navMeshUrl: navMeshUrl(),
-    faceitApiKey,
     faceitEloDb,
   };
 }

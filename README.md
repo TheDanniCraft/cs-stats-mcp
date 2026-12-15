@@ -107,8 +107,7 @@ Leetify limits each API key to **60 requests per minute and 10,000 per day**. So
 | `CS2_MAP_DATA_URL` | awpy-data, latest release | Where `get_round_recap` gets Valve's radar data per map (`map_data.json`) from; `off` leaves it out, and the radar position is then worked out from the data. |
 | `CS2_NAVMESH_URL` | awpy-data, latest release | Where `get_round_recap` gets the CS2 navigation meshes from (a zip of `<map>.nav` files); only used for maps without radar data; `off` leaves them out, and place names on such maps are then only accurate to some tens of units. |
 | `LEETIFY_INTERNAL_BASE_URL` | `https://api.cs-prod.leetify.com` | Base URL of Leetify's internal API. |
-| `FACEIT_ELO_DB` | – | Path of a SQLite file; set, it turns on the [FACEIT Elo tracking](#faceit-elo-tracking-opt-in). Needs `FACEIT_API_KEY` and `LEETIFY_STEAM64_ID`, and Node.js 22.13+. |
-| `FACEIT_API_KEY` | – | FACEIT Data API key (server-side key from [developers.faceit.com](https://developers.faceit.com/)), for the FACEIT Elo tracking. |
+| `FACEIT_ELO_DB` | – | Path of a SQLite file; set, it turns on the [FACEIT Elo tracking](#faceit-elo-tracking-opt-in). Needs Node.js 22.13+. |
 
 ## Tools
 
@@ -221,14 +220,14 @@ Not built (yet): sessions, progress reports and recaps (no endpoints known yet).
 
 ### FACEIT Elo tracking (opt-in)
 
-FACEIT's official API only has your current Elo. Your highest Elo (per season) and the Elo after each match are only on faceit.com, for a logged-in browser: FACEIT answers every other client, a server with a FACEIT API key included, with a Cloudflare block. This server doesn't get around that. Instead you copy the data from your browser once, and from then on the server keeps your Elo itself.
+Leetify only has your current FACEIT Elo, and FACEIT's official API too. Your highest Elo (per season) and the Elo after each match are only on faceit.com, for a logged-in browser: FACEIT answers every other client with a Cloudflare block. This server doesn't get around that. Instead you copy the data from your browser once, and from then on the server keeps your Elo itself. No FACEIT API key is needed.
 
 | Tool | Answers |
 |---|---|
-| `import_faceit_elo` | Called without data, it gives the faceit.com link to open while logged in (your Elo per season: highest, start, end). Called with the page's JSON as you pasted it, it stores it. Also takes a match list with the Elo after each match. Only your own FACEIT account is accepted. |
-| `get_faceit_elo_history` | Your current Elo and level from the official API, the imported seasons and matches, every Elo the server has seen since, and the highest of all of these. |
+| `import_faceit_elo` | Called without data, it gives the next link to open in your browser: first your FACEIT account (by the nickname Leetify has for you; if Leetify has none, it asks for your FACEIT nickname via `nickname`: the name on your faceit.com profile, which can differ from your Steam name), then your Elo per season (highest, start, end). Called with a page's JSON as you pasted it, it stores it. Also takes a match list with the Elo after each match. Only your own FACEIT account is accepted. |
+| `get_faceit_elo_history` | Your current Elo and level as Leetify has them, the imported seasons and matches, every Elo the server has seen since, and the highest of all of these. |
 
-Every call of these tools, and of `get_ranks` for you, stores the current Elo when it changed. Turn it on for a personal instance only (`LEETIFY_STEAM64_ID` set): `FACEIT_ELO_DB=/data/faceit-elo.sqlite` and `FACEIT_API_KEY=<key>`. Everything is in that one file; nothing else is written to disk. In Docker, mount a volume at `/data` so the file survives updates (see `docker-compose.yml`).
+Every call of these tools, and of `get_ranks` for you, stores the current Elo when it changed. The current Elo comes from Leetify's internal data with `LEETIFY_UNOFFICIAL=true` (fresher), otherwise from the public API. Turn it on with `FACEIT_ELO_DB=/data/faceit-elo.sqlite`. The tools work for "me" only: the configured player (`LEETIFY_STEAM64_ID`) or, on a shared instance, the player each user set with `set_context`; the Elo is kept per Steam account. On a shared instance anyone can say who they are, so treat what is stored there as the users' own word. Everything is in that one file; nothing else is written to disk. In Docker, mount a volume at `/data` so the file survives updates (see `docker-compose.yml`).
 
 ## Notes on the data
 

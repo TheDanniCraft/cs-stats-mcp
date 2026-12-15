@@ -14,7 +14,7 @@ import { PER_MATCH_UNITS, PROFILE_UNITS } from "./units.js";
 import { aggregate, byMap, COMPUTED_NOTE, forPlayer, matchLine, scoreboard, type PlayerMatch } from "./stats.js";
 import type { InternalClient } from "./internal.js";
 import { registerUnofficialTools } from "./unofficial.js";
-import { recordCurrentElo, registerFaceitTools, type EloStore, type FaceitClient, type FaceitContext } from "./faceit.js";
+import { recordElo, registerFaceitTools, type CurrentElo, type EloStore, type FaceitContext } from "./faceit.js";
 
 export interface ToolContext {
   client: LeetifyClient;
@@ -26,7 +26,7 @@ export interface ToolContext {
   /** Client for Leetify's internal web API; only set when LEETIFY_UNOFFICIAL=true. */
   internal?: InternalClient;
   /** FACEIT Elo tracking of the configured player; only set when FACEIT_ELO_DB is configured. */
-  faceit?: { client: FaceitClient; store: EloStore };
+  faceit?: EloStore;
 }
 
 export type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -140,7 +140,22 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   }
 
   // FACEIT Elo tracking follows the configured player only.
-  const faceit: FaceitContext | undefined = ctx.faceit && { ...ctx.faceit, steam64: async () => steam64Of(await resolve()) };
+  // The current Elo comes from Leetify: its internal data is fresher than the public API's faceit_elo.
+  const faceit: FaceitContext | undefined = ctx.faceit && {
+    store: ctx.faceit,
+    steam64: async () => steam64Of(await resolve()),
+    current: async (steam64: string): Promise<CurrentElo> => {
+      if (ctx.internal) {
+        const side = await ctx.internal.platforms(steam64);
+        const fc = side.platforms?.faceit;
+        const rank = (side.ranks ?? []).find((r: { dataSource?: string }) => r.dataSource === "faceit");
+        return { elo: faceitNumber(fc?.latestElo), level: faceitNumber(rank?.latest), nickname: fc?.nickname ?? null };
+      }
+      const ranks = (await client.getProfile({ steam64 })).ranks;
+      return { elo: faceitNumber(ranks.faceit_elo), level: faceitNumber(ranks.faceit), nickname: null };
+    },
+  };
+
 
   /** The player's recent matches from their point of view, with optional filters. */
   async function playerMatches(input: string | undefined, opts: { matches?: number; map?: string; source?: string }, def: number) {
@@ -327,8 +342,6 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     },
     handle(async ({ player }) => {
       const p = await client.getProfile(await resolve(player));
-      // Every look at "me" also feeds the FACEIT Elo tracking (when it is on); a failure there is not this tool's.
-      if (faceit && (await faceit.steam64().catch(() => null)) === p.steam64_id) await recordCurrentElo(faceit).catch(() => null);
       const { competitive, ...rest } = p.ranks;
       const last = lastSeenRanks(p.recent_matches ?? []);
       // A rank only changes when its mode is played, so the last rank seen still is the rank.
@@ -362,6 +375,12 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
         if (summary) {
           out.best_all_time = Object.fromEntries(Object.entries(modes).map(([m, v]) => [m, v.max]).filter(([, v]) => v != null));
         }
+      }
+      // Every look at "me" also feeds the FACEIT Elo tracking (when it is on); a failure there is not this tool's.
+      if (faceit && (await faceit.steam64().catch(() => null)) === p.steam64_id) {
+        try {
+          recordElo(faceit, p.steam64_id, { elo: faceitNumber(rank.faceit_elo), level: faceitNumber(rank.faceit_level), nickname: null });
+        } catch {}
       }
       out.api = { ...rest };
       return out;
@@ -708,6 +727,13 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
 
   registerUnofficialTools(server, ctx, { player, resolve, steam64Of, matchCount, sourceFilter });
   registerFaceitTools(server, faceit);
+}
+
+/** A FACEIT Elo or level as Leetify gives it: 945, "945", "1,058" or "FACEIT Level 4". */
+function faceitNumber(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : null;
+  const m = typeof v === "string" ? v.replace(/[,.](?=\d{3}\b)/g, "").match(/\d+/) : null;
+  return m ? Number(m[0]) : null;
 }
 
 /** rank_type values seen in Leetify's recent matches. */

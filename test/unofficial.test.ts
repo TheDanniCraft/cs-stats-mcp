@@ -233,7 +233,7 @@ describe("unofficial, no login", () => {
     assert.equal(o.leetify_pro, true);
     assert.deepEqual(o.faceit.elo, 945);
     assert.equal(o.matchmaking.steam_account_level, 50);
-    assert.deepEqual(o.ranks.map((r: { map_name: string | null }) => r.map_name), [null, "de_mirage"]);
+    assert.deepEqual(o.ranks.map((r: { data_source: string; map_name: string | null }) => `${r.data_source} ${r.map_name}`).sort(), ["faceit null", "matchmaking null", "matchmaking_competitive de_mirage"]);
     assert.deepEqual(o.party_sizes, { one: 3, two: 10, five: 7 });
     assert.deepEqual(o.operation, { name: "unearthed", coin: "bronze", xp: 1500, position_friends: 7, position_world: 217 });
   });

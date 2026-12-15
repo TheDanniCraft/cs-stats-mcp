@@ -13,6 +13,8 @@ const GAME = "g1";
 export interface FakeInternal {
   url: string;
   requests: { method: string; path: string; authorization?: string; body?: string }[];
+  /** FACEIT Elo in the profile side panel (default 945). */
+  faceitElo?: number;
   close(): Promise<void>;
 }
 
@@ -152,8 +154,8 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === `/profile/${ME}/meta`) return send(200, { name: "Test Player", steam64Id: ME, leetifyUserId: "lu-1", isProPlan: true, isLeetifyStaff: false, badges: [] });
     if (p === `/profile/${ME}/sidebar-games`) {
       return send(200, {
-        platforms: { faceit: { nickname: "tester", latestElo: 945, totalGames: 500, badges: [], bannedAt: null, latestGameFinishedAt: "2026-01-01" }, matchmaking: { totalGames: 3000, accountLevel: 50, bannedAt: null, isPrivate: false, latestGameFinishedAt: "2026-01-02" } },
-        ranks: [{ dataSource: "matchmaking", mapName: null, latest: 13214, max: 18817 }, { dataSource: "matchmaking_competitive", mapName: "de_nuke", latest: 0, max: 0 }, { dataSource: "matchmaking_competitive", mapName: "de_mirage", latest: 12, max: 14 }],
+        platforms: { faceit: { nickname: "tester", latestElo: api.faceitElo ?? 945, totalGames: 500, badges: [], bannedAt: null, latestGameFinishedAt: "2026-01-01" }, matchmaking: { totalGames: 3000, accountLevel: 50, bannedAt: null, isPrivate: false, latestGameFinishedAt: "2026-01-02" } },
+        ranks: [{ dataSource: "matchmaking", mapName: null, latest: 13214, max: 18817 }, { dataSource: "faceit", mapName: null, latest: 4, max: 5 }, { dataSource: "matchmaking_competitive", mapName: "de_nuke", latest: 0, max: 0 }, { dataSource: "matchmaking_competitive", mapName: "de_mirage", latest: 12, max: 14 }],
         recentPartySizes: { one: 3, two: 10, five: 7 },
       });
     }

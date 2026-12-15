@@ -16,7 +16,7 @@ import { loadConfig, type Config } from "./config.js";
 import { LeetifyClient } from "./leetify.js";
 import { InternalClient } from "./internal.js";
 import { registerTools } from "./tools.js";
-import { EloStore, FaceitClient } from "./faceit.js";
+import { EloStore } from "./faceit.js";
 import { UNITS_GUIDE } from "./units.js";
 import { ROUND_GUIDE } from "./guide.js";
 
@@ -61,7 +61,7 @@ function buildServer(config: Config, clientKey?: string, faceit?: EloStore): Mcp
     internal: config.unofficial
       ? new InternalClient({ baseUrl: config.internalBaseUrl, timeoutMs: config.timeoutMs, cacheTtlMs: config.cacheTtlMs, sessionToken: config.sessionToken, calloutsUrl: config.calloutsUrl, mapDataUrl: config.mapDataUrl, navMeshUrl: config.navMeshUrl })
       : undefined,
-    faceit: faceit && config.faceitApiKey ? { client: new FaceitClient({ apiKey: config.faceitApiKey, timeoutMs: config.timeoutMs }), store: faceit } : undefined,
+    faceit,
   });
   return server;
 }
