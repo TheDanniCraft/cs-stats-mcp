@@ -37,6 +37,10 @@ export const ROUND_ECONOMY = { pistol: 1, eco: 2, semi_eco: 3, semi_buy: 4, full
 /** Side filter: the team number of the side (2 = T, 3 = CT). */
 export const SIDE = { t: 2, ct: 3 } as const;
 
+/** Periods of Leetify's rank history, each with the step Leetify charts it in. */
+export const RANK_INTERVAL = { last3Months: "daily", last12Months: "weekly", allTime: "monthly" } as const;
+export type RankRange = keyof typeof RANK_INTERVAL;
+
 export class InternalClient {
   private readonly tokenHash: string;
 
@@ -169,9 +173,9 @@ export class InternalClient {
     return this.get(`/profile/${steam64}/rank-summary`);
   }
 
-  /** Highest rank and matches per week of the last three months. */
-  rankHistory(steam64: string, tz: string): Promise<Json> {
-    return this.get(`/profile/${steam64}/rank-history/last3Months/daily`, new URLSearchParams({ tz }));
+  /** Highest rank and matches played per day, week or month of a period. */
+  rankHistory(steam64: string, tz: string, range: RankRange = "last3Months"): Promise<Json> {
+    return this.get(`/profile/${steam64}/rank-history/${range}/${RANK_INTERVAL[range]}`, new URLSearchParams({ tz }));
   }
 
   /** The player's record per stat (most kills, best ADR, best aim rating…), each with its match. */

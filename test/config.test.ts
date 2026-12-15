@@ -2,7 +2,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../src/config.js";
 
-const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT", "LEETIFY_UNOFFICIAL", "LEETIFY_SESSION_TOKEN", "CS2_CALLOUTS_URL", "CS2_MAP_DATA_URL", "CS2_NAVMESH_URL"];
+const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT", "LEETIFY_UNOFFICIAL", "LEETIFY_SESSION_TOKEN", "CS2_CALLOUTS_URL", "CS2_MAP_DATA_URL", "CS2_NAVMESH_URL", "FACEIT_API_KEY", "FACEIT_ELO_DB"];
 const saved = Object.fromEntries(VARS.map((v) => [v, process.env[v]]));
 afterEach(() => {
   for (const v of VARS) saved[v] === undefined ? delete process.env[v] : (process.env[v] = saved[v]);
@@ -74,4 +74,15 @@ test("navigation meshes come from awpy-data unless set elsewhere or off", () => 
   assert.equal(loadConfig([]).navMeshUrl, "");
   env({ LEETIFY_API_KEY: "k", CS2_NAVMESH_URL: "https://example.invalid/n.zip" });
   assert.equal(loadConfig([]).navMeshUrl, "https://example.invalid/n.zip");
+});
+
+test("FACEIT Elo tracking needs a FACEIT key and a personal instance", () => {
+  env({ LEETIFY_API_KEY: "k", LEETIFY_STEAM64_ID: "76561190000000001", FACEIT_ELO_DB: "/data/elo.sqlite" });
+  assert.throws(() => loadConfig([]), /needs FACEIT_API_KEY/);
+  env({ LEETIFY_API_KEY: "k", FACEIT_API_KEY: "f", FACEIT_ELO_DB: "/data/elo.sqlite" });
+  assert.throws(() => loadConfig([]), /needs LEETIFY_STEAM64_ID/);
+  env({ LEETIFY_API_KEY: "k", LEETIFY_STEAM64_ID: "76561190000000001", FACEIT_API_KEY: "Bearer f", FACEIT_ELO_DB: "/data/elo.sqlite" });
+  const c = loadConfig([]);
+  assert.equal(c.faceitApiKey, "f");
+  assert.equal(c.faceitEloDb, "/data/elo.sqlite");
 });

@@ -5,3 +5,9 @@ services:
     env_file: .env
     ports:
       - "3000:3000"
+    # FACEIT Elo tracking (FACEIT_ELO_DB=/data/faceit-elo.sqlite): keeps the file across updates.
+    # volumes:
+    #   - faceit-elo:/data
+
+# volumes:
+#   faceit-elo:

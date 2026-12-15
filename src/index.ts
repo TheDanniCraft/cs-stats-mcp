@@ -16,6 +16,7 @@ import { loadConfig, type Config } from "./config.js";
 import { LeetifyClient } from "./leetify.js";
 import { InternalClient } from "./internal.js";
 import { registerTools } from "./tools.js";
+import { EloStore, FaceitClient } from "./faceit.js";
 import { UNITS_GUIDE } from "./units.js";
 import { ROUND_GUIDE } from "./guide.js";
 
@@ -45,7 +46,7 @@ function unofficialNote(config: Config): string {
 }
 
 /** @param clientKey the Leetify key the client sent when opening its session; it takes precedence over the server's. */
-function buildServer(config: Config, clientKey?: string): McpServer {
+function buildServer(config: Config, clientKey?: string, faceit?: EloStore): McpServer {
   const server = new McpServer({ name: "cs-stats-mcp", version: VERSION }, { instructions: instructions(config) });
   registerTools(server, {
     client: new LeetifyClient({
@@ -60,15 +61,16 @@ function buildServer(config: Config, clientKey?: string): McpServer {
     internal: config.unofficial
       ? new InternalClient({ baseUrl: config.internalBaseUrl, timeoutMs: config.timeoutMs, cacheTtlMs: config.cacheTtlMs, sessionToken: config.sessionToken, calloutsUrl: config.calloutsUrl, mapDataUrl: config.mapDataUrl, navMeshUrl: config.navMeshUrl })
       : undefined,
+    faceit: faceit && config.faceitApiKey ? { client: new FaceitClient({ apiKey: config.faceitApiKey, timeoutMs: config.timeoutMs }), store: faceit } : undefined,
   });
   return server;
 }
 
 const log = (...args: unknown[]) => console.error("[cs-stats-mcp]", ...args); // stdout belongs to the stdio transport
 
-async function runStdio(config: Config) {
+async function runStdio(config: Config, faceit?: EloStore) {
   log(describe(config));
-  await buildServer(config).connect(new StdioServerTransport());
+  await buildServer(config, undefined, faceit).connect(new StdioServerTransport());
 }
 
 interface Session {
@@ -79,7 +81,7 @@ interface Session {
 
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 
-function runHttp(config: Config) {
+function runHttp(config: Config, faceit?: EloStore) {
   if (!config.authToken) {
     log(
       config.apiKey
@@ -137,7 +139,7 @@ function runHttp(config: Config) {
           return json(res, 401, rpcError("Send your Leetify API key in the X-Leetify-Api-Key header or as ?leetify_key=<key> in the URL (get one at https://leetify.com/app/developer)."));
         }
 
-        const server = buildServer(config, clientKey);
+        const server = buildServer(config, clientKey, faceit);
         const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (id) => {
@@ -180,7 +182,8 @@ function describe(config: Config): string {
   const key = config.apiKey ? "Leetify key from config (clients may send their own)" : "clients bring their own Leetify key";
   const me = config.defaultPlayer ? `"me" = ${config.defaultPlayer}` : '"me" set per session via set_context';
   const extra = config.unofficial ? `; unofficial tools on${config.sessionToken ? " (with login)" : ""}` : "";
-  return `${key}; ${me}${extra}`;
+  const faceit = config.faceitEloDb ? `; FACEIT Elo tracking in ${config.faceitEloDb}` : "";
+  return `${key}; ${me}${extra}${faceit}`;
 }
 
 // ── HTTP helpers ─────────────────────────────────────────────────────────────
@@ -225,8 +228,9 @@ function rpcError(message: string, code = -32000) {
 
 try {
   const config = loadConfig();
-  if (config.transport === "http") runHttp(config);
-  else await runStdio(config);
+  const faceit = config.faceitEloDb ? await EloStore.open(config.faceitEloDb) : undefined;
+  if (config.transport === "http") runHttp(config, faceit);
+  else await runStdio(config, faceit);
 } catch (e) {
   log(e instanceof Error ? e.message : e);
   process.exit(1);

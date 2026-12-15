@@ -7,7 +7,7 @@
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z, type ZodRawShape } from "zod";
-import { LOGIN_OFF, ROUND_ECONOMY, SIDE, UNOFFICIAL_OFF, type Json } from "./internal.js";
+import { LOGIN_OFF, RANK_INTERVAL, ROUND_ECONOMY, SIDE, UNOFFICIAL_OFF, type Json, type RankRange } from "./internal.js";
 import { placeName } from "./callouts.js";
 import { recapRound, roundList, side } from "./rounds.js";
 import { ROUND_GUIDE } from "./guide.js";
@@ -647,14 +647,17 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     "unofficial",
     {
       title: "Get Premier seasons",
-      summary: "The player's CS2 Premier seasons: matches, win rate, K/D and the lowest and highest rank per mode (and per map for Competitive) in each season, plus the highest rank per day or week of the last three months.",
-      details: 'Ranks: Premier ("matchmaking") as CS Rating, Competitive/Wingman as skill groups 1-18 (0 = none, left out), FACEIT as levels. win_rate is a 0-1 fraction. "recent": the last three months as Leetify charts them (by day for active players, otherwise by ISO week such as 2026-W40; "interval" says which), with the highest rank and the matches played per mode.',
-      inputSchema: { player: h.player },
+      summary: "The player's CS2 Premier seasons: matches, win rate, K/D and the lowest and highest rank per mode (and per map for Competitive) in each season, plus the highest rank per day, week or month of a chosen period (last three months, last twelve months or all time).",
+      details: 'Ranks: Premier ("matchmaking") as CS Rating, Competitive/Wingman as skill groups 1-18 (0 = none, left out), FACEIT as levels. win_rate is a 0-1 fraction. "recent": the chosen period as Leetify charts it (last3Months by day, or by ISO week such as 2026-W40 for players with few matches; last12Months by ISO week; allTime by month such as 2024-02; "range" and "interval" say which), with the highest rank and the matches played per mode in each step. allTime starts when Leetify first saw the player\'s matches.',
+      inputSchema: {
+        player: h.player,
+        range: z.enum(Object.keys(RANK_INTERVAL) as [RankRange]).optional().describe('Period of "recent": "last3Months" (default), "last12Months" or "allTime".'),
+      },
     },
-    async ({ player }) => {
+    async ({ player, range }) => {
       const id = await steam64(player);
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-      const [sum, hist] = await Promise.all([internal!.rankSummary(id), internal!.rankHistory(id, tz).catch(() => null)]);
+      const [sum, hist] = await Promise.all([internal!.rankSummary(id), internal!.rankHistory(id, tz, range).catch(() => null)]);
       const recent = hist
         ? (hist.chartLabels ?? []).map((period: string, i: number) => {
             const out: Json = { period };
@@ -669,6 +672,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
           season: x.number, cs2: x.isCs2, matches: x.matchesPlayed, win_rate: x.winRate, kd_ratio: x.kdRatio,
           ranks: (x.ranks ?? []).filter((r: Json) => r.max || r.min).map((r: Json) => ({ data_source: r.dataSource, map_name: r.mapName, min: r.min, max: r.max })),
         })),
+        range: hist?.range ?? range ?? "last3Months",
         interval: hist?.interval ?? null,
         recent,
       };

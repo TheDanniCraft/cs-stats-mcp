@@ -14,6 +14,7 @@ import { PER_MATCH_UNITS, PROFILE_UNITS } from "./units.js";
 import { aggregate, byMap, COMPUTED_NOTE, forPlayer, matchLine, scoreboard, type PlayerMatch } from "./stats.js";
 import type { InternalClient } from "./internal.js";
 import { registerUnofficialTools } from "./unofficial.js";
+import { recordCurrentElo, registerFaceitTools, type EloStore, type FaceitClient, type FaceitContext } from "./faceit.js";
 
 export interface ToolContext {
   client: LeetifyClient;
@@ -24,6 +25,8 @@ export interface ToolContext {
   allowOtherPlayers: boolean;
   /** Client for Leetify's internal web API; only set when LEETIFY_UNOFFICIAL=true. */
   internal?: InternalClient;
+  /** FACEIT Elo tracking of the configured player; only set when FACEIT_ELO_DB is configured. */
+  faceit?: { client: FaceitClient; store: EloStore };
 }
 
 export type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -135,6 +138,9 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   async function steam64Of(p: PlayerId): Promise<string> {
     return "steam64" in p ? p.steam64 : (await client.getProfile(p)).steam64_id;
   }
+
+  // FACEIT Elo tracking follows the configured player only.
+  const faceit: FaceitContext | undefined = ctx.faceit && { ...ctx.faceit, steam64: async () => steam64Of(await resolve()) };
 
   /** The player's recent matches from their point of view, with optional filters. */
   async function playerMatches(input: string | undefined, opts: { matches?: number; map?: string; source?: string }, def: number) {
@@ -321,6 +327,8 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     },
     handle(async ({ player }) => {
       const p = await client.getProfile(await resolve(player));
+      // Every look at "me" also feeds the FACEIT Elo tracking (when it is on); a failure there is not this tool's.
+      if (faceit && (await faceit.steam64().catch(() => null)) === p.steam64_id) await recordCurrentElo(faceit).catch(() => null);
       const { competitive, ...rest } = p.ranks;
       const last = lastSeenRanks(p.recent_matches ?? []);
       // A rank only changes when its mode is played, so the last rank seen still is the rank.
@@ -699,6 +707,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   );
 
   registerUnofficialTools(server, ctx, { player, resolve, steam64Of, matchCount, sourceFilter });
+  registerFaceitTools(server, faceit);
 }
 
 /** rank_type values seen in Leetify's recent matches. */

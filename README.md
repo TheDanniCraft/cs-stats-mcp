@@ -107,6 +107,8 @@ Leetify limits each API key to **60 requests per minute and 10,000 per day**. So
 | `CS2_MAP_DATA_URL` | awpy-data, latest release | Where `get_round_recap` gets Valve's radar data per map (`map_data.json`) from; `off` leaves it out, and the radar position is then worked out from the data. |
 | `CS2_NAVMESH_URL` | awpy-data, latest release | Where `get_round_recap` gets the CS2 navigation meshes from (a zip of `<map>.nav` files); only used for maps without radar data; `off` leaves them out, and place names on such maps are then only accurate to some tens of units. |
 | `LEETIFY_INTERNAL_BASE_URL` | `https://api.cs-prod.leetify.com` | Base URL of Leetify's internal API. |
+| `FACEIT_ELO_DB` | – | Path of a SQLite file; set, it turns on the [FACEIT Elo tracking](#faceit-elo-tracking-opt-in). Needs `FACEIT_API_KEY` and `LEETIFY_STEAM64_ID`, and Node.js 22.13+. |
+| `FACEIT_API_KEY` | – | FACEIT Data API key (server-side key from [developers.faceit.com](https://developers.faceit.com/)), for the FACEIT Elo tracking. |
 
 ## Tools
 
@@ -172,7 +174,7 @@ They are **off by default**. Turned off, they are still listed (marked "turned o
 | `get_player_overview` | The profile side panel: matches per platform (Valve, FACEIT with nickname and Elo), Steam account level, bans, latest and best rank per mode and map, how often recently solo or in a 2-5 stack, Leetify Pro, operation progress. |
 | `get_crosshair` | Current crosshair settings (style, size, gap, color, outline…) with Leetify's share code, and earlier crosshairs. |
 | `get_recent_form` | The last 30 5v5 matches (with the login also only FACEIT, Premier, Competitive, Wingman…): Leetify Rating and what it is made of (opening duels, trades, clutches, retakes, mid-round K/D…), aim and utility ratings, accuracy, reaction time, crosshair placement, utility use, best stats with percentiles; win rate and rating per map over 100 matches. |
-| `get_seasons` | Every Premier season: matches, win rate, K/D, lowest and highest rank per mode and map; highest rank per day or week of the last three months. |
+| `get_seasons` | Every Premier season: matches, win rate, K/D, lowest and highest rank per mode and map; highest rank per day, week or month of the last three months, the last twelve months or all time (`range`). |
 | `get_personal_bests` | About 50 Leetify records (most kills, best ADR, best aim rating, win streak, sniper kills…) with the match each happened in. |
 | `get_annual_recap` | The stats part of Leetify's yearly recap (newest by default): matches, kills, clutches, opening duels, weapons, utility, ranks, maps. Leetify changes the layout every year, so the sections are passed on as they come; chat, achievements, awards and the like are left out. |
 
@@ -216,6 +218,17 @@ Looking at other players' filtered stats is a Leetify Pro feature ("spectating")
 **Getting the session token.** Log in on leetify.com, open the browser's developer tools (F12), go to *Network*, reload, click any request to `api.cs-prod.leetify.com` (e.g. `myself`) and copy the value of its `Authorization` request header without the word `Bearer`. On a phone without developer tools, an app or bookmarklet that records network traffic (a HAR file) works too. Treat the token like a password: it gives full access to your Leetify account. It has no expiry date (a JWT without `exp`; a token issued 11 days earlier still worked after a new login), and there is no refresh flow to follow. If Leetify ever rejects it, the tools say so and you copy a new one. The server only sends it to `api.cs-prod.leetify.com` and never logs it.
 
 Not built (yet): sessions, progress reports and recaps (no endpoints known yet). Raw coordinates (kill positions, flash lineups, pro lineups) are summarized instead of passed through.
+
+### FACEIT Elo tracking (opt-in)
+
+FACEIT's official API only has your current Elo. Your highest Elo (per season) and the Elo after each match are only on faceit.com, for a logged-in browser: FACEIT answers every other client, a server with a FACEIT API key included, with a Cloudflare block. This server doesn't get around that. Instead you copy the data from your browser once, and from then on the server keeps your Elo itself.
+
+| Tool | Answers |
+|---|---|
+| `import_faceit_elo` | Called without data, it gives the faceit.com link to open while logged in (your Elo per season: highest, start, end). Called with the page's JSON as you pasted it, it stores it. Also takes a match list with the Elo after each match. Only your own FACEIT account is accepted. |
+| `get_faceit_elo_history` | Your current Elo and level from the official API, the imported seasons and matches, every Elo the server has seen since, and the highest of all of these. |
+
+Every call of these tools, and of `get_ranks` for you, stores the current Elo when it changed. Turn it on for a personal instance only (`LEETIFY_STEAM64_ID` set): `FACEIT_ELO_DB=/data/faceit-elo.sqlite` and `FACEIT_API_KEY=<key>`. Everything is in that one file; nothing else is written to disk. In Docker, mount a volume at `/data` so the file survives updates (see `docker-compose.yml`).
 
 ## Notes on the data
 
