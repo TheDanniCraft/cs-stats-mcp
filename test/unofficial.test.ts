@@ -54,7 +54,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
   return r.content[0].text;
 }
 
-const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_analysis_guide", "get_round_recap", "get_match_rating_breakdown", "get_match_duels"];
+const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_round_recap", "get_match_rating_breakdown", "get_match_duels"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
   "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
@@ -199,10 +199,7 @@ describe("unofficial, no login", () => {
       { t: 7.4, event: "bomb planted", by: "Test Player", place: "Ramp", started_planting_s: 4.3 },
       { t: 17.8, event: "bomb exploded" },
     ]);
-    assert.match(r.how_to_read, /get_analysis_guide/);
-    const guide = await call(c, "get_analysis_guide", {});
-    assert.match(guide.how_to_read, /Trade: killing the enemy who killed a teammate within 5 s/);
-    assert.match(guide.what_is_normal, /not rules or advice/);
+    assert.match(r.how_to_read, /Trade: killing the enemy who killed a teammate within 5 s/);
     const mine = await call(c, "get_round_recap", { game_id: "g1", round: 1, player: OTHER });
     assert.equal(mine.players.length, 1);
     assert.deepEqual(mine.events.map((e: { event: string }) => e.event), ["damage", "kill", "bomb planted", "bomb exploded"]);

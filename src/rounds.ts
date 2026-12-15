@@ -43,8 +43,6 @@ const PLANT_S = 3.1;
 const MIN_PLANT_HOLD_S = 0.4;
 /** How far past a bombsite callout (game units) a plant can still happen. */
 const SITE_REACH = 250;
-/** Buying is open this long after freeze time ends (CS2's mp_buytime). */
-const BUY_TIME_S = 20;
 /** Defusing takes 10 s, 5 s with a kit; a kit costs $400. */
 const DEFUSE_S = 10;
 const DEFUSE_KIT_S = 5;
@@ -263,15 +261,7 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
     .filter(([id]) => !only || id === only)
     .map(([id, p]) => {
       const ts = ticksOf.get(id) ?? [];
-      // equipment after the buy: the frame after the player's last purchase in buy time (the 20 s after freeze time count too)
-      let bought = start;
-      for (const t of ts) {
-        if (t <= start || t > start + BUY_TIME_S * rate) continue;
-        const prev = frameAt(id, t - 1);
-        if (prev && (p.frames[t].currentMoney ?? 0) < (prev.currentMoney ?? 0)) bought = t;
-      }
-      const live = frameAt(id, bought) ?? {};
-      const first = p.frames[ts[0]] ?? {};
+      const live = frameAt(id, start) ?? {};
       const last = p.frames[ts[ts.length - 1]] ?? {};
       const path: { from_s: number; to_s: number; place: string; views: Record<string, number> }[] = [];
       if (hulls) {
@@ -290,9 +280,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
         name: p.name,
         steam64Id: id,
         side: side(live.teamNumber ?? last.teamNumber),
-        money_at_start: first.currentMoney ?? null,
         money_after_buy: live.currentMoney,
-        weapons: (live.weapons ?? []).filter((w: string) => !/knife|bayonet/.test(w)).map(short),
+        weapons: (live.weapons ?? []).filter((w: string) => w !== "weapon_knife" && !w.startsWith("weapon_knife")).map(short),
         armor: live.armor ?? null,
         helmet: live.hasHelmet ?? null,
         defuse_kit: live.hasDefuser ?? null,
@@ -670,22 +659,8 @@ export function recapRound(data: Json, roundMeta: Json | undefined, opts: RecapO
   events.sort((a, b) => a.tick - b.tick);
   for (const e of events) delete e.tick;
 
-  // Economy per side: what the team had before and after the buy. A pistol round: everyone starts with at most
-  // $1000 (after a lost round there is at least $1400). The first frame can still show the last round's weapons.
-  const starts = Object.entries(players).map(([id, p]) => p.frames[(ticksOf.get(id) ?? [])[0]] ?? {});
-  const pistolRound = starts.length > 0 && starts.every((f: Json) => f.currentMoney !== undefined && f.currentMoney <= 1000);
-  const economy: Record<string, { money_at_start: number; money_after_buy: number }> = {};
-  for (const p of lineup) {
-    if (!p.side) continue;
-    const e = (economy[p.side] ??= { money_at_start: 0, money_after_buy: 0 });
-    e.money_at_start += p.money_at_start ?? 0;
-    e.money_after_buy += p.money_after_buy ?? 0;
-  }
-
   return {
     map,
-    ...(pistolRound ? { round_type: "pistol round" } : {}),
-    ...(only ? {} : { economy }),
     callouts: hulls
       ? `CS2 place names; ${cal!.method === "official radar data" ? "positions converted with Valve's radar data of the map" : `the radar position was worked out from the players' positions and the map's ${cal!.method === "navigation mesh" ? "navigation mesh (to a few units)" : "callout volumes only (to some tens of units: place names near a border can be off)"}`}; 'toward'/'watching' (where a player looked) ignore smaller walls and boxes, so they are approximate`
       : opts.hulls?.length
