@@ -270,6 +270,13 @@ describe("unofficial, no login", () => {
     assert.deepEqual(s.recent, [{ period: "2026-W01", max_rank_matchmaking: 11380, matches_matchmaking: 3 }, { period: "2026-W02" }]);
   });
 
+  test("get_seasons: range allTime asks Leetify for the whole history by month", async () => {
+    const s = await call(await connect("on"), "get_seasons", { range: "allTime" });
+    assert.equal(s.range, "allTime");
+    assert.equal(s.interval, "monthly");
+    assert.deepEqual(s.recent, [{ period: "2024-02" }, { period: "2024-03", max_rank_faceit: 5, matches_faceit: 4 }]);
+  });
+
   test("get_personal_bests: any player, no login", async () => {
     const b = await call(await connect("on"), "get_personal_bests");
     assert.deepEqual(b.personal_bests[0], { stat: "adr", value: "150.2", map_name: "de_nuke", result: "win", score: [13, 7], game_id: "g1", finished_at: "2026-01-01T20:00:00.000Z" });

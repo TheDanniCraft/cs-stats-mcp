@@ -180,6 +180,9 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === `/profile/${ME}/rank-history/last3Months/daily` && url.searchParams.get("tz")) {
       return send(200, { chartLabels: ["2026-W01", "2026-W02"], interval: "weekly", matchesPlayed: [{ dataSource: "matchmaking", values: [3] }], maxRank: [{ dataSource: "matchmaking", values: [11380, 0] }] });
     }
+    if (p === `/profile/${ME}/rank-history/allTime/monthly` && url.searchParams.get("tz")) {
+      return send(200, { chartLabels: ["2024-02", "2024-03"], interval: "monthly", range: "allTime", matchesPlayed: [{ dataSource: "faceit", values: [0, 4] }], maxRank: [{ dataSource: "faceit", values: [null, 5] }] });
+    }
     if (p === `/profile/${ME}/personal-bests/cs2`) {
       return send(200, { personalBests: [{ skillId: "adr", value: "150.2", mapName: "de_nuke", matchResult: "win", scores: [13, 7], gameId: GAME, gameFinishedAt: "2026-01-01T20:00:00.000Z" }] });
     }
