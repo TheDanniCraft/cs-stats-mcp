@@ -139,21 +139,11 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     return "steam64" in p ? p.steam64 : (await client.getProfile(p)).steam64_id;
   }
 
-  // FACEIT Elo tracking follows the configured player only.
-  // The current Elo comes from Leetify: its internal data is fresher than the public API's faceit_elo.
+  // FACEIT Elo tracking follows "me": the configured player, or the one set with set_context.
   const faceit: FaceitContext | undefined = ctx.faceit && {
     store: ctx.faceit,
     steam64: async () => steam64Of(await resolve()),
-    current: async (steam64: string): Promise<CurrentElo> => {
-      if (ctx.internal) {
-        const side = await ctx.internal.platforms(steam64);
-        const fc = side.platforms?.faceit;
-        const rank = (side.ranks ?? []).find((r: { dataSource?: string }) => r.dataSource === "faceit");
-        return { elo: faceitNumber(fc?.latestElo), level: faceitNumber(rank?.latest), nickname: fc?.nickname ?? null };
-      }
-      const ranks = (await client.getProfile({ steam64 })).ranks;
-      return { elo: faceitNumber(ranks.faceit_elo), level: faceitNumber(ranks.faceit), nickname: null };
-    },
+    current: (steam64: string) => currentElo(ctx, steam64),
   };
 
 
@@ -727,6 +717,39 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
 
   registerUnofficialTools(server, ctx, { player, resolve, steam64Of, matchCount, sourceFilter });
   registerFaceitTools(server, faceit);
+}
+
+/** The current FACEIT Elo from Leetify: its internal data is fresher than the public API's faceit_elo. */
+async function currentElo(ctx: Pick<ToolContext, "client" | "internal">, steam64: string): Promise<CurrentElo> {
+  if (ctx.internal) {
+    const side = await ctx.internal.platforms(steam64);
+    const fc = side.platforms?.faceit;
+    const rank = (side.ranks ?? []).find((r: { dataSource?: string }) => r.dataSource === "faceit");
+    return { elo: faceitNumber(fc?.latestElo), level: faceitNumber(rank?.latest), nickname: fc?.nickname ?? null };
+  }
+  const ranks = (await ctx.client.getProfile({ steam64 })).ranks;
+  return { elo: faceitNumber(ranks.faceit_elo), level: faceitNumber(ranks.faceit), nickname: null };
+}
+
+/**
+ * FACEIT Elo tracking of the configured player (LEETIFY_STEAM64_ID) outside any session,
+ * for the scheduled check. Undefined without tracking or without a configured player.
+ */
+export function configuredFaceit(ctx: Pick<ToolContext, "client" | "internal" | "faceit" | "defaultPlayer">): FaceitContext | undefined {
+  const { faceit: store, defaultPlayer } = ctx;
+  if (!store || !defaultPlayer) return undefined;
+  let me: Promise<string> | undefined;
+  const lookUp = async () => {
+    const p = parsePlayer(defaultPlayer);
+    if ("vanity" in p) return resolveVanity(p.vanity, 10_000);
+    return "steam64" in p ? p.steam64 : (await ctx.client.getProfile(p)).steam64_id;
+  };
+  return {
+    store,
+    // Looked up once; a failed lookup is tried again at the next check.
+    steam64: () => (me ??= lookUp().catch((e) => ((me = undefined), Promise.reject(e)))),
+    current: (steam64) => currentElo(ctx, steam64),
+  };
 }
 
 /** A FACEIT Elo or level as Leetify gives it: 945, "945", "1,058" or "FACEIT Level 4". */

@@ -47,6 +47,8 @@ export interface Config {
   authToken?: string;
   /** SQLite file that keeps the FACEIT Elo (FACEIT_ELO_DB); set, it turns the FACEIT Elo tracking on. */
   faceitEloDb?: string;
+  /** How often the FACEIT Elo of the configured player is checked in the background, in minutes; 0 = never (FACEIT_ELO_POLL_MINUTES). */
+  faceitPollMinutes: number;
 }
 
 /** CS2_CALLOUTS_URL: another source of the callout volumes, or "off". */
@@ -129,6 +131,10 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
   }
 
   const faceitEloDb = str("FACEIT_ELO_DB");
+  const faceitPollMinutes = int("FACEIT_ELO_POLL_MINUTES", 60);
+  if (faceitPollMinutes > 0 && faceitPollMinutes < 5) {
+    throw new Error(`FACEIT_ELO_POLL_MINUTES must be 0 (off) or at least 5, got ${faceitPollMinutes}.`);
+  }
 
   return {
     apiKey,
@@ -148,5 +154,6 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     mapDataUrl: mapDataUrl(),
     navMeshUrl: navMeshUrl(),
     faceitEloDb,
+    faceitPollMinutes,
   };
 }

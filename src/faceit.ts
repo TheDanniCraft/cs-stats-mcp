@@ -5,8 +5,9 @@
  * The Elo per season (highest, start, end) and per match is only on faceit.com for a
  * logged-in browser, so the user opens that page and hands its JSON to
  * import_faceit_elo. From then on, every call of these tools (and of get_ranks for
- * "me") stores the current Elo, as Leetify has it, when it changed. FACEIT's own API
- * is not used. Everything is kept in one SQLite file.
+ * "me") stores the current Elo, as Leetify has it, when it changed, and so does a
+ * check every hour (FACEIT_ELO_POLL_MINUTES) for the configured player. FACEIT's own
+ * API is not used. Everything is kept in one SQLite file.
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -34,12 +35,15 @@ export interface Snapshot { at: string; elo: number; level: number | null }
 /** One SQLite file; rows are per player (Steam64 ID). */
 export class EloStore {
   private constructor(private db: Db) {
+    // Several server processes may share the file (an MCP gateway often runs a few).
+    db.exec("PRAGMA busy_timeout = 5000");
     db.exec(`
       CREATE TABLE IF NOT EXISTS faceit_account (steam64 TEXT PRIMARY KEY, faceit_id TEXT, nickname TEXT, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS faceit_seasons (steam64 TEXT NOT NULL, season_id TEXT NOT NULL, data TEXT NOT NULL, imported_at TEXT NOT NULL, PRIMARY KEY (steam64, season_id));
       CREATE TABLE IF NOT EXISTS faceit_matches (steam64 TEXT NOT NULL, match_id TEXT NOT NULL, elo INTEGER NOT NULL, elo_delta INTEGER, played_at TEXT, data TEXT NOT NULL, imported_at TEXT NOT NULL, PRIMARY KEY (steam64, match_id));
       CREATE TABLE IF NOT EXISTS elo_snapshots (steam64 TEXT NOT NULL, at TEXT NOT NULL, elo INTEGER NOT NULL, level INTEGER);
       CREATE INDEX IF NOT EXISTS elo_snapshots_player ON elo_snapshots (steam64, at);
+      CREATE TABLE IF NOT EXISTS faceit_poll (steam64 TEXT PRIMARY KEY, at TEXT NOT NULL);
     `);
   }
 
@@ -93,6 +97,17 @@ export class EloStore {
     if (last && last.elo === elo && last.level === level) return false;
     this.db.prepare("INSERT INTO elo_snapshots (steam64, at, elo, level) VALUES (?, ?, ?, ?)").run(steam64, now, elo, level);
     return true;
+  }
+
+  /**
+   * Takes the turn for the scheduled check of a player: true when no check (by any
+   * process sharing this file) started within the last everyMs.
+   */
+  claimPoll(steam64: string, now: Date, everyMs: number): boolean {
+    const r = this.db
+      .prepare("INSERT INTO faceit_poll (steam64, at) VALUES (?, ?) ON CONFLICT (steam64) DO UPDATE SET at = excluded.at WHERE faceit_poll.at <= ?")
+      .run(steam64, now.toISOString(), new Date(now.getTime() - everyMs).toISOString()) as { changes?: number | bigint };
+    return Number(r.changes ?? 0) > 0;
   }
 
   seasons(steam64: string): Season[] {
@@ -176,6 +191,45 @@ export function recordElo(f: FaceitContext, steam64: string, now: CurrentElo) {
   // Leetify's nickname is only a default: one the user gave stays.
   if (now.nickname && !f.store.account(steam64).nickname) f.store.setAccount(steam64, { faceit_id: null, nickname: now.nickname }, stamp);
   return now.elo !== null && f.store.snapshot(steam64, now.elo, now.level, stamp);
+}
+
+/**
+ * One scheduled check: stores the current Elo of the configured player, unless another
+ * check (also from another process on the same file) ran within everyMs.
+ * Returns whether it checked.
+ */
+export async function pollElo(f: FaceitContext, everyMs: number): Promise<boolean> {
+  const steam64 = await f.steam64();
+  if (!f.store.claimPoll(steam64, f.now?.() ?? new Date(), everyMs)) return false;
+  recordElo(f, steam64, await f.current(steam64));
+  return true;
+}
+
+/**
+ * Checks the Elo every everyMs in the background, the first time shortly after start.
+ * The timers don't keep the process alive. Returns a function that stops them.
+ */
+export function startEloPolling(f: FaceitContext, everyMs: number, log: (msg: string) => void): () => void {
+  let lastError = "";
+  const tick = () =>
+    pollElo(f, everyMs).then(
+      () => (lastError = ""),
+      (e) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg !== lastError) log(`FACEIT Elo check failed: ${msg}`); // once per kind of failure, not every hour
+        lastError = msg;
+      },
+    );
+  // Look often, check rarely: the claim in the file decides, so a restart or a second
+  // process neither skips nor doubles a check.
+  const first = setTimeout(tick, 15_000);
+  const every = setInterval(tick, Math.min(everyMs, 5 * 60_000));
+  first.unref();
+  every.unref();
+  return () => {
+    clearTimeout(first);
+    clearInterval(every);
+  };
 }
 
 export function registerFaceitTools(server: McpServer, f: FaceitContext | undefined) {

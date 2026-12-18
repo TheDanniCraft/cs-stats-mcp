@@ -9,8 +9,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { LeetifyClient } from "../src/leetify.js";
 import { InternalClient } from "../src/internal.js";
-import { registerTools } from "../src/tools.js";
-import { EloStore, parseAccount, parseMatches, parseSeasons } from "../src/faceit.js";
+import { configuredFaceit, registerTools } from "../src/tools.js";
+import { EloStore, parseAccount, parseMatches, parseSeasons, pollElo } from "../src/faceit.js";
 import { startFakeApi, type FakeApi } from "./fake-api.js";
 import { startFakeInternal, type FakeInternal } from "./fake-internal.js";
 import { ME } from "./fixtures.js";
@@ -188,6 +188,47 @@ describe("FACEIT Elo tracking", { skip: !hasSqlite && "node:sqlite needs Node.js
     await first.call("import_faceit_elo", { data: SEASONS });
     const again = await setup({ file: first.file });
     assert.equal((await again.call("get_faceit_elo_history")).data.highest_stored.elo, 1058);
+  });
+
+  test("the scheduled check: at most once per interval, also across processes on one file", async () => {
+    const file = join(dir, `elo-${++n}.sqlite`);
+    const a = await EloStore.open(file);
+    const b = await EloStore.open(file); // a second server process
+    stores.push(a, b);
+    const hour = 60 * 60_000;
+    const t0 = new Date("2026-12-18T10:00:00Z");
+    assert.equal(a.claimPoll(ME, t0, hour), true);
+    assert.equal(b.claimPoll(ME, new Date(t0.getTime() + 10 * 60_000), hour), false);
+    assert.equal(a.claimPoll("76561190000000002", t0, hour), true, "per player");
+    assert.equal(b.claimPoll(ME, new Date(t0.getTime() + hour), hour), true);
+  });
+
+  test("the scheduled check stores the configured player's Elo when it changed", async () => {
+    internal.faceitElo = 945;
+    const store = await EloStore.open(join(dir, `elo-${++n}.sqlite`));
+    stores.push(store);
+    let now = new Date("2026-12-18T10:00:00Z");
+    const deps = {
+      faceit: store,
+      defaultPlayer: ME,
+      client: new LeetifyClient({ apiKey: "test-key", baseUrl: api.url, timeoutMs: 5000, cacheTtlMs: 0 }),
+      internal: new InternalClient({ baseUrl: internal.url, timeoutMs: 5000, cacheTtlMs: 0 }),
+    };
+    const f = { ...configuredFaceit(deps)!, now: () => now };
+    const hour = 60 * 60_000;
+    assert.equal(await pollElo(f, hour), true);
+    assert.deepEqual(store.snapshots(ME).map((s) => [s.elo, s.level]), [[945, 4]]);
+    internal.faceitElo = 990;
+    now = new Date(now.getTime() + 30 * 60_000);
+    assert.equal(await pollElo(f, hour), false, "not again within the hour");
+    now = new Date(now.getTime() + 30 * 60_000);
+    assert.equal(await pollElo(f, hour), true);
+    assert.deepEqual(store.snapshots(ME).map((s) => s.elo), [990, 945]);
+    assert.equal(store.account(ME).nickname, "tester", "Leetify's nickname is kept as a default");
+
+    // Nothing to check without a configured player (a shared instance) or without tracking.
+    assert.equal(configuredFaceit({ ...deps, defaultPlayer: undefined }), undefined);
+    assert.equal(configuredFaceit({ ...deps, faceit: undefined }), undefined);
   });
 });
 

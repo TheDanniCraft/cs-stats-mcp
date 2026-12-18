@@ -15,8 +15,8 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { loadConfig, type Config } from "./config.js";
 import { LeetifyClient } from "./leetify.js";
 import { InternalClient } from "./internal.js";
-import { registerTools } from "./tools.js";
-import { EloStore } from "./faceit.js";
+import { configuredFaceit, registerTools } from "./tools.js";
+import { EloStore, startEloPolling } from "./faceit.js";
 import { UNITS_GUIDE } from "./units.js";
 import { ROUND_GUIDE } from "./guide.js";
 
@@ -182,8 +182,22 @@ function describe(config: Config): string {
   const key = config.apiKey ? "Leetify key from config (clients may send their own)" : "clients bring their own Leetify key";
   const me = config.defaultPlayer ? `"me" = ${config.defaultPlayer}` : '"me" set per session via set_context';
   const extra = config.unofficial ? `; unofficial tools on${config.sessionToken ? " (with login)" : ""}` : "";
-  const faceit = config.faceitEloDb ? `; FACEIT Elo tracking in ${config.faceitEloDb}` : "";
+  const poll = config.faceitPollMinutes > 0 && config.defaultPlayer && (config.apiKey || config.unofficial) ? `, checked every ${config.faceitPollMinutes} min` : "";
+  const faceit = config.faceitEloDb ? `; FACEIT Elo tracking in ${config.faceitEloDb}${poll}` : "";
   return `${key}; ${me}${extra}${faceit}`;
+}
+
+/** The hourly background check of the configured player's FACEIT Elo, where it can run. */
+function pollFaceit(config: Config, store: EloStore) {
+  // Without a server key only the internal API can tell the Elo; without a configured player there is nobody to check.
+  if (config.faceitPollMinutes <= 0 || !(config.apiKey || config.unofficial)) return;
+  const f = configuredFaceit({
+    faceit: store,
+    defaultPlayer: config.defaultPlayer,
+    client: new LeetifyClient({ apiKey: config.apiKey, baseUrl: config.baseUrl, timeoutMs: config.timeoutMs, cacheTtlMs: 0 }),
+    internal: config.unofficial ? new InternalClient({ baseUrl: config.internalBaseUrl, timeoutMs: config.timeoutMs, cacheTtlMs: 0, sessionToken: config.sessionToken }) : undefined,
+  });
+  if (f) startEloPolling(f, config.faceitPollMinutes * 60_000, log);
 }
 
 // ── HTTP helpers ─────────────────────────────────────────────────────────────
@@ -229,6 +243,7 @@ function rpcError(message: string, code = -32000) {
 try {
   const config = loadConfig();
   const faceit = config.faceitEloDb ? await EloStore.open(config.faceitEloDb) : undefined;
+  if (faceit) pollFaceit(config, faceit);
   if (config.transport === "http") runHttp(config, faceit);
   else await runStdio(config, faceit);
 } catch (e) {
