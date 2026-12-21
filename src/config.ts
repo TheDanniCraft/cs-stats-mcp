@@ -49,8 +49,6 @@ export interface Config {
   faceitEloDb?: string;
   /** How often the FACEIT Elo of the configured player is checked in the background, in minutes; 0 = never (FACEIT_ELO_POLL_MINUTES). */
   faceitPollMinutes: number;
-  /** Start of the current FACEIT season (FACEIT_SEASON_START), as an ISO time; FACEIT's API has no season dates. */
-  faceitSeasonStart?: string;
 }
 
 /** CS2_CALLOUTS_URL: another source of the callout volumes, or "off". */
@@ -138,12 +136,6 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     throw new Error(`FACEIT_ELO_POLL_MINUTES must be 0 (off) or at least 5, got ${faceitPollMinutes}.`);
   }
 
-  const seasonStart = str("FACEIT_SEASON_START");
-  const faceitSeasonStart = seasonStart ? new Date(/T/.test(seasonStart) ? seasonStart : `${seasonStart}T00:00:00.000Z`) : undefined;
-  if (faceitSeasonStart && Number.isNaN(faceitSeasonStart.getTime())) {
-    throw new Error(`FACEIT_SEASON_START must be a date such as 2026-10-01, got "${seasonStart}".`);
-  }
-
   return {
     apiKey,
     defaultPlayer,
@@ -163,6 +155,5 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): Config {
     navMeshUrl: navMeshUrl(),
     faceitEloDb,
     faceitPollMinutes,
-    faceitSeasonStart: faceitSeasonStart?.toISOString(),
   };
 }

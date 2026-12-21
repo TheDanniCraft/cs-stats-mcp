@@ -2,7 +2,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../src/config.js";
 
-const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT", "LEETIFY_UNOFFICIAL", "LEETIFY_SESSION_TOKEN", "CS2_CALLOUTS_URL", "CS2_MAP_DATA_URL", "CS2_NAVMESH_URL", "FACEIT_ELO_DB", "FACEIT_ELO_POLL_MINUTES", "FACEIT_SEASON_START"];
+const VARS = ["LEETIFY_API_KEY", "LEETIFY_STEAM64_ID", "LEETIFY_DEFAULT_PLAYER", "LEETIFY_ALLOW_OTHER_PLAYERS", "LEETIFY_CACHE_TTL_SECONDS", "MCP_TRANSPORT", "LEETIFY_UNOFFICIAL", "LEETIFY_SESSION_TOKEN", "CS2_CALLOUTS_URL", "CS2_MAP_DATA_URL", "CS2_NAVMESH_URL", "FACEIT_ELO_DB", "FACEIT_ELO_POLL_MINUTES"];
 const saved = Object.fromEntries(VARS.map((v) => [v, process.env[v]]));
 afterEach(() => {
   for (const v of VARS) saved[v] === undefined ? delete process.env[v] : (process.env[v] = saved[v]);
@@ -92,13 +92,4 @@ test("FACEIT Elo check: hourly by default, 0 turns it off, at least 5 minutes", 
   assert.equal(loadConfig([]).faceitPollMinutes, 15);
   env({ LEETIFY_API_KEY: "k", FACEIT_ELO_POLL_MINUTES: "2" });
   assert.throws(() => loadConfig([]), /at least 5/);
-});
-
-test("FACEIT season start: a date, unset by default", () => {
-  env({ LEETIFY_API_KEY: "k" });
-  assert.equal(loadConfig([]).faceitSeasonStart, undefined);
-  env({ LEETIFY_API_KEY: "k", FACEIT_SEASON_START: "2026-10-01" });
-  assert.equal(loadConfig([]).faceitSeasonStart, "2026-10-01T00:00:00.000Z");
-  env({ LEETIFY_API_KEY: "k", FACEIT_SEASON_START: "soon" });
-  assert.throws(() => loadConfig([]), /FACEIT_SEASON_START must be a date/);
 });

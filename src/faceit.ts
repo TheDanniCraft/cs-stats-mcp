@@ -371,3 +371,13 @@ export function registerFaceitTools(server: McpServer, f: FaceitContext | undefi
     }),
   );
 }
+
+/**
+ * FACEIT's CS2 seasons with their dates, as faceit.com's own web app has them built in (FACEIT's APIs give
+ * no season dates). A season runs until the next one starts; the newest has no end yet. Add new seasons here.
+ */
+export const FACEIT_SEASONS: { number: number; start: string; end?: string }[] = [
+  { number: 8, start: "2026-04-22T11:00:00.000Z", end: "2026-08-04T11:00:00.000Z" },
+  { number: 9, start: "2026-08-05T11:00:00.000Z", end: "2026-12-08T16:00:00.000Z" },
+  { number: 10, start: "2026-12-09T12:00:00.000Z" },
+];

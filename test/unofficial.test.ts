@@ -10,6 +10,7 @@ import { registerTools, type ToolContext } from "../src/tools.js";
 import { startFakeApi, type FakeApi } from "./fake-api.js";
 import { CLUB, startFakeInternal, TOKEN, type FakeInternal } from "./fake-internal.js";
 import { ME, OTHER } from "./fixtures.js";
+import { FACEIT_SEASONS } from "../src/faceit.js";
 
 let api: FakeApi;
 let internal: FakeInternal;
@@ -451,21 +452,33 @@ describe("unofficial, with login", () => {
       const season = await call(c, "get_season_matches");
       assert.equal(season.season, 5);
       assert.equal(season.from, "2025-07-15T00:00:00.000Z");
-      assert.deepEqual(season.by_mode, { premier: 91, faceit: 34 });
-      assert.equal(season.total, 125);
+      assert.deepEqual(season.by_mode, { premier: 91 });
+      assert.equal(season.total, 91);
       assert.deepEqual(season.matches[0], { finished_at: all.matches[0].finished_at, mode: "premier", map_name: "de_mirage", rank: 13000, rank_change: 50, result: "tie", kills: 20, deaths: 15, leetify_rating: null, game_id: "h399" });
-      assert.deepEqual(season.matches.find((m: { mode: string }) => m.mode === "faceit").rank_change, null);
       const s4 = await call(c, "get_season_matches", { season: 4, modes: ["wingman"] });
       assert.equal(s4.to, "2025-07-14T23:59:59.999Z");
       assert.deepEqual(s4.by_mode, { wingman: 26 });
       assert.match(await callError(c, "get_season_matches", { season: 9 }), /No season 9\. Seasons: 4, 5\./);
-      assert.equal(season.faceit_window, "premier_season");
-      // FACEIT has its own seasons: FACEIT_SEASON_START moves only the FACEIT window.
-      const own = await call(await connect("login", { faceitSeasonStart: "2025-06-20T00:00:00.000Z" }), "get_season_matches");
-      assert.equal(own.faceit_window, "FACEIT_SEASON_START");
-      assert.equal(own.faceit_from, "2025-06-20T00:00:00.000Z");
-      assert.deepEqual(own.by_mode, { premier: 91, faceit: 72 });
-      assert.ok(own.matches.every((m: { mode: string; finished_at: string }) => m.mode === "faceit" ? m.finished_at >= "2025-06-20" : m.finished_at >= "2025-07-15"));
+      // FACEIT has seasons of its own (faceit.com's dates): the fake matches of 2025 lie before season 8.
+      assert.equal(season.faceit_season, FACEIT_SEASONS.filter((x) => x.start <= new Date().toISOString()).at(-1)!.number);
+      assert.match(await callError(c, "get_season_matches", { faceit_season: 99 }), /No FACEIT season 99/);
+    } finally {
+      internal.history = undefined;
+    }
+  });
+
+  test("get_season_matches: FACEIT matches follow FACEIT's own season dates", async () => {
+    // One FACEIT match every 6 hours around the change from FACEIT season 8 to 9 (2026-08-05 11:00).
+    const t0 = Date.parse("2026-08-04T00:00:00.000Z");
+    internal.history = Array.from({ length: 12 }, (_, i) => ({ id: `f${i}`, finishedAt: new Date(t0 + i * 6 * 60 * 60_000).toISOString(), mapName: "de_dust2", dataSource: "faceit", won: 13, lost: 9 }));
+    try {
+      const c = await connect("login");
+      const s9 = await call(c, "get_season_matches", { faceit_season: 9 });
+      assert.deepEqual([s9.faceit_season, s9.faceit_from, s9.faceit_to], [9, "2026-08-05T11:00:00.000Z", "2026-12-08T16:00:00.000Z"]);
+      assert.deepEqual(s9.matches.map((m: { game_id: string }) => m.game_id), ["f11", "f10", "f9", "f8", "f7", "f6"]);
+      assert.deepEqual(s9.matches[0], { finished_at: "2026-08-06T18:00:00.000Z", mode: "faceit", map_name: "de_dust2", rank: 4, rank_change: null, result: "win", kills: 20, deaths: 15, leetify_rating: null, game_id: "f11" });
+      const s8 = await call(c, "get_season_matches", { faceit_season: 8, modes: ["faceit"] });
+      assert.equal(s8.total, 2); // f0, f1: season 8 ends 2026-08-04 11:00, the day until season 9 belongs to none
     } finally {
       internal.history = undefined;
     }

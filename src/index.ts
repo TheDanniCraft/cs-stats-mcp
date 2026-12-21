@@ -62,7 +62,6 @@ function buildServer(config: Config, clientKey?: string, faceit?: EloStore): Mcp
       ? new InternalClient({ baseUrl: config.internalBaseUrl, timeoutMs: config.timeoutMs, cacheTtlMs: config.cacheTtlMs, sessionToken: config.sessionToken, calloutsUrl: config.calloutsUrl, mapDataUrl: config.mapDataUrl, navMeshUrl: config.navMeshUrl })
       : undefined,
     faceit,
-    faceitSeasonStart: config.faceitSeasonStart,
   });
   return server;
 }
