@@ -15,7 +15,7 @@ export interface FakeInternal {
   requests: { method: string; path: string; authorization?: string; body?: string }[];
   /** FACEIT Elo in the profile side panel (default 945). */
   faceitElo?: number;
-  /** When set, the period endpoint lists these matches by the period asked for (newest first, at most 130), like Leetify. */
+  /** When set, the match list answers a period with its newest 130 of these matches, like Leetify. */
   history?: { id: string; finishedAt: string; mapName: string; dataSource: string; won: number; lost: number }[];
   close(): Promise<void>;
 }
@@ -220,7 +220,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     if (p === "/general-data/opening-duels/summary") return send(200, { attempts: 0.21, success: 0.49 });
     if (p === "/user/stats/opening-rating") return send(200, { openingRating: -0.0144 });
     if (p === "/maps/history") return send(200, { allMapsWithPeriods: [{ mapName: "de_nuke", totalGames: 2 }, { mapName: "de_mirage", totalGames: 9 }], filters });
-    if (p === "/user/game-filters") return send(200, { availableClubMembers: { [CLUB]: [] }, availableLabels: [{ id: "label-1", name: "Stack" }] });
+    if (p === "/user/game-filters") return send(200, { availableClubMembers: { [CLUB]: [] }, availableLabels: [{ id: "label-1", name: "Stack" }], availableDataSources: ["matchmaking", "faceit", "matchmaking_wingman"] });
     if (p === `/clubs/info/${CLUB}`) return send(200, { id: CLUB, name: "Test Club", tag: "TC", members: [{ steamNickname: "Test Player", steam64Id: ME, role: "owner", ranks: [{ type: "premier", skillLevel: 13214 }, { type: "de_nuke", skillLevel: 0 }] }] });
     if (p.startsWith(`/club/${CLUB}/leaderboards/week/`)) return send(200, { from: "2026-01-05T07:00:00.000Z", to: "2026-01-12T06:59:59.999Z", players: [{ steam64Id: ME, leetifyRating: 0.02, aimRating: 55, totalMatches: 4, tradeKills: 3, ranks: [] }, { steam64Id: OTHER, leetifyRating: 0.05, ranks: [] }, { steam64Id: "76561190000000009", leetifyRating: null, totalMatches: 0, ranks: [] }] });
     if (p === `/club/${CLUB}/club-bests`) return send(200, { clubBests: [{ mapName: "de_nuke", skillId: "kills", value: 35, steamNickname: "Test Player", steam64Id: ME, steamAvatarUrl: "x", gameId: GAME, matchResult: "win", scores: [13, 7], gameFinishedAt: "2026-01-01T20:00:00.000Z" }] });
@@ -254,18 +254,6 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     }
     if (p === "/sessions/individual") {
       return send(200, { sessions: [{ startedAt: "2026-01-01T19:00:00.000Z", duration: 3600, dataSource: "matchmaking", matchResults: { win: 1, loss: 0, tie: 0 }, games: [{ id: GAME, mapName: "de_mirage", score: [6, 13], playerStats: [{ hltvRating: 1.2, collectibleAchievements: {}, ctRoundsWon: 5, tRoundsWon: 8, ctRoundsLost: 2, tRoundsLost: 4 }] }], players: [{ name: "Test Player", steam64Id: ME, rank: 13000, rankChange: 120, totalLeetifyRating: { value: 0.04, avg: 0.01 }, steamAvatarUrl: "x" }], highlights: [] }, { startedAt: "2025-12-30T19:00:00.000Z", games: [], players: [] }] });
-    }
-    if (p === "/v2/aim/by-periods" && api.history) {
-      const f = JSON.parse(url.searchParams.get("filters") ?? "{}");
-      const inPeriod = (range: { start: string; end: string } | undefined) =>
-        range
-          ? api.history!
-              .filter((m) => m.finishedAt >= range.start && m.finishedAt <= range.end && (!f.dataSources || f.dataSources.includes(m.dataSource)))
-              .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))
-              .slice(0, 130)
-              .map((m) => ({ id: m.id, finishedAt: m.finishedAt, mapName: m.mapName, dataSource: m.dataSource, playerStats: { steam64Id: ME, gameId: m.id, ctRoundsWon: m.won, ctRoundsLost: m.lost, tRoundsWon: 0, tRoundsLost: 0, aimRating: 50 } }))
-          : [];
-      return send(200, { steam64Id: ME, currentPeriodGames: inPeriod(f.currentPeriod), previousPeriodGames: inPeriod(f.previousPeriod), weaponsForSprays: [], playerSprays: [] });
     }
     if (p === "/v2/aim/by-periods") {
       const g = (aim: number, reactionTime: number) => ({ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", playerStats: { aimRating: aim, reactionTime } });
@@ -338,6 +326,16 @@ export async function startFakeInternal(): Promise<FakeInternal> {
       return send(200, { flashes: [{ gameId: GAME, hitFoe: 2, hitFriend: 0, blindDuration: 3, assists: 1, isBombPlanted: true }, { gameId: GAME, hitFoe: 0, hitFriend: 1, blindDuration: 1, assists: 0, isBombPlanted: false }, { gameId: "g2", hitFoe: 1, hitFriend: 0, blindDuration: 2, assists: 0, isBombPlanted: false }] });
     }
     if (p === "/grenades/flashes/blinded") return send(200, { blinded: [{ teamNumber: 2, grenadeFlash: { teamNumber: 3 } }, { teamNumber: 2, grenadeFlash: { teamNumber: 2 } }] });
+    if (p === "/v2/games/history" && api.history && url.searchParams.get("filters")) {
+      const { currentPeriod: r } = JSON.parse(url.searchParams.get("filters")!);
+      const games = api.history
+        .filter((m) => m.finishedAt >= r.start && m.finishedAt <= r.end)
+        .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))
+        .slice(0, 130)
+        .map((m) => ({ id: m.id, finishedAt: m.finishedAt, dataSource: m.dataSource, mapName: m.mapName, status: "ready", score: [m.won, m.lost], playerStats: [{ steam64Id: ME, collectibleAchievements: {}, ctRoundsWon: m.won, ctRoundsLost: m.lost, tRoundsWon: 0, tRoundsLost: 0, totalKills: 20, totalDeaths: 15, dpr: 80, hltvRating: 1.1, matchResult: m.won > m.lost ? "win" : m.won < m.lost ? "loss" : "tie", dataSourceRanks: { rankValue: 13000, rankType: 11, rankValueChange: 50 } }] }));
+      return send(200, { games });
+    }
+    if (p === "/v2/games/unavailable") return send(200, [{ id: "u1", finishedAt: "2025-08-19T21:42:50.000Z", dataSource: "faceit", status: "error", faceitMatchId: "1-abc", mapName: null, score: null, playerStats: [] }]);
     if (p === "/v2/games/history") return send(200, { games: [{ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", dataSource: "matchmaking", mapName: "de_mirage", score: [6, 13], playerStats: [{ steam64Id: ME, hltvRating: 1.2, collectibleAchievements: { 1: 1 }, ctRoundsWon: 5, tRoundsWon: 8, ctRoundsLost: 2, tRoundsLost: 4 }] }] });
     if (p === "/focus-areas") return send(200, { goalRank: { skillLevel: 15000 }, activeFocusAreas: [{ focusAreaId: "a", userImportance: 10, deficitSkillIds: ["preaim"] }, { focusAreaId: "b", userImportance: 50, deficitSkillIds: [] }, { focusAreaId: "ctInferno", userImportance: 5, deficitSkillIds: ["ctRoundWinRateInferno"] }, { focusAreaId: "sprayControl", userImportance: 1, deficitSkillIds: ["sprayAccuracyAk47"] }] });
     if (p === `/collectible-achievements/best-by-type/${ME}`) return send(200, { username: "Test Player", achievements: [{ type: "aces", value: 1, variant: 4, receivedByRarity: { 4: 2 }, mapName: "de_nuke", gameId: GAME, gameFinishedAt: "2026-01-01T20:00:00.000Z", steam64Id: ME, id: "x" }], personalBests: [] });

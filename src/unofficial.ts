@@ -1028,51 +1028,39 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     },
   );
 
-  // Leetify lists at most about 130 matches per period, newest first: walk the history in
-  // windows and split a window that comes back that full.
-  const WINDOW_FULL = 100;
+  // The app's match list takes a period but sends only its newest matches (about 120-170, and a
+  // short period may be filled up with older ones): page backwards by moving the end of the
+  // period to the oldest match of each answer. Matches that are over don't change, so they are
+  // kept for the life of the process and later calls only ask for what is new.
   const NO_PREVIOUS = { start: "2012-01-01T00:00:00.000Z", end: "2012-01-01T00:00:01.000Z" }; // keeps the unused second period empty
-  // Months that are over don't change: keep their matches for the life of the process.
-  const pastWindows = new Map<string, Promise<Json[]>>();
-  function windowMatches(start: Date, end: Date, dataSources: string[] | undefined): Promise<Json[]> {
-    if (end.getTime() > Date.now() - 2 * 24 * 60 * 60_000) return matchesBetween(start, end, dataSources);
-    const key = `${start.toISOString()}|${end.toISOString()}|${dataSources?.join(",") ?? ""}`;
-    let hit = pastWindows.get(key);
-    if (!hit) {
-      hit = matchesBetween(start, end, dataSources).catch((e) => (pastWindows.delete(key), Promise.reject(e)));
-      pastWindows.set(key, hit);
-    }
-    return hit;
+  const knownMatches = new Map<string, Json>();
+  let knownUntil: string | undefined; // every match finished up to this time is in knownMatches
+  async function historyPage(start: Date, end: string): Promise<Json[]> {
+    const filters = { isPeriodSetManually: true, currentPeriod: { start: start.toISOString(), end }, previousPeriod: NO_PREVIOUS };
+    return (await internal!.gamesHistory(filters)).games ?? [];
   }
-  // Leetify's match line per game (kills, deaths, damage, ratings, rank change): fixed once a match is processed.
-  const matchLines = new Map<string, Json>();
-  async function linesFor(ids: string[], me: string): Promise<{ lines: Map<string, Json>; missing: number }> {
-    const todo = ids.filter((id) => !matchLines.has(id));
-    const batches: string[][] = [];
-    for (let i = 0; i < todo.length; i += 100) batches.push(todo.slice(i, i + 100));
-    let failed = 0;
-    for (let i = 0; i < batches.length; i += 4) {
-      await Promise.all(
-        batches.slice(i, i + 4).map((b) =>
-          internal!.gamesByIds(b, me).then(
-            (games) => {
-              for (const g of games) if (g?.id && g.status !== "processing") matchLines.set(g.id, g);
-            },
-            () => void (failed += b.length),
-          ),
-        ),
-      );
+  async function wholeHistory(start: Date, end: Date): Promise<{ games: Json[]; requests: number }> {
+    const fresh = new Map<string, Json>();
+    let cursor = end.toISOString();
+    let requests = 0;
+    for (;;) {
+      if (requests >= 200) throw new LeetifyError("Leetify's match list did not end after 200 pages; stopped.");
+      const games = (await historyPage(start, cursor)).filter((g) => g?.id && g.finishedAt <= cursor);
+      requests++;
+      const added = games.filter((g) => !fresh.has(g.id));
+      for (const g of games) fresh.set(g.id, g);
+      if (!added.length) break;
+      const oldest = games.reduce((m, g) => (g.finishedAt < m ? g.finishedAt : m), cursor);
+      if (oldest < start.toISOString()) break;
+      // Everything older than this is known from an earlier call.
+      if (knownUntil && oldest <= knownUntil) break;
+      cursor = oldest;
     }
-    return { lines: matchLines, missing: ids.filter((id) => !matchLines.has(id)).length || failed };
-  }
-  async function matchesBetween(start: Date, end: Date, dataSources: string[] | undefined, depth = 0): Promise<Json[]> {
-    const filters: Json = { isPeriodSetManually: true, currentPeriod: { start: start.toISOString(), end: end.toISOString() }, previousPeriod: NO_PREVIOUS };
-    if (dataSources?.length) filters.dataSources = dataSources;
-    const games: Json[] = (await internal!.aimByPeriods(filters)).currentPeriodGames ?? [];
-    if (games.length < WINDOW_FULL || depth >= 8 || end.getTime() - start.getTime() < 60 * 60_000) return games;
-    const mid = new Date((start.getTime() + end.getTime()) / 2);
-    const [a, b] = await Promise.all([matchesBetween(start, mid, dataSources, depth + 1), matchesBetween(mid, end, dataSources, depth + 1)]);
-    return [...a, ...b];
+    for (const [id, g] of fresh) if (g.status !== "processing") knownMatches.set(id, g);
+    const fromStart = start.toISOString() <= "2012-01-02";
+    if (fromStart) knownUntil = new Date(Date.now() - 2 * 24 * 60 * 60_000).toISOString();
+    const games = [...new Map([...knownMatches, ...fresh]).values()].filter((g) => g.finishedAt >= start.toISOString() && g.finishedAt <= end.toISOString());
+    return { games, requests };
   }
 
   tool(
@@ -1080,77 +1068,45 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     "login",
     {
       title: "Get all matches",
-      summary: "Every match of the Leetify account, back to its first one (not only the last 100 or 120), with the same per-match values as get_account_match_history: date, platform, map, score, result, kills, deaths, assists, damage, ADR, K/D, headshot share, multi-kills, HLTV and Leetify Rating (also per side), aim/positioning/utility, rank and rank change; on request also Leetify's aim and utility details per match (KAST, Time to Damage, crosshair placement, accuracies, flashes, HE damage…).",
-      details: `Works without any argument: then it lists every match of the account. The server collects the list from Leetify month by month, so the first call over the whole history takes a while (one request per month played); months that are over are kept, so later calls are quick. Newest first; "total" counts all matches found for the filters, "matches" holds them all, or the page asked for (offset, limit). "by_data_source" counts them per platform. "score" is [rounds won, rounds lost] from the player's side and "result" win/loss/tie, both from the player's rounds per side. The other fields are Leetify's match line for the player, as get_account_match_history has them (totalKills, totalDeaths, totalAssists, totalDamage, dpr = ADR, kdRatio, hsp, multi2k…multi5k, hltvRating, leetifyRating, ctLeetifyRating, tLeetifyRating, aim, positioning, utility, matchResult, dataSourceRanks with rankValue and rankValueChange); they are kept for the life of the server process, so only new matches cost a request later. A full history is large: use offset/limit or the filters when the client can. ${INTERNAL_UNITS}`,
+      summary: "Every match of the Leetify account, back to its first one (not only the last 100 or 120), in every mode (Premier, Competitive, Wingman, FACEIT, Rush, uploaded demos…), with the same per-match values as get_account_match_history: date, platform, map, score, kills, deaths, assists, damage, ADR, K/D, headshot share, multi-kills, HLTV and Leetify Rating (also per side), aim/positioning/utility, match result, rank and rank change.",
+      details: `Works without any argument: then it lists every match of the account. Newest first; "total" counts the matches found, "matches" holds them all, or the page asked for (offset, limit); "by_data_source" counts them per platform. "unavailable" lists matches Leetify knows of but could not process (no stats). The fields are Leetify's match line for the player, as in get_account_match_history: team_score/enemy_score from the player's rounds per side, totalKills, totalDeaths, totalAssists, totalDamage, dpr = ADR, kdRatio, hsp, multi2k…multi5k, hltvRating, leetifyRating, ctLeetifyRating, tLeetifyRating, aim, positioning, utility, matchResult, dataSourceRanks (rankValue, rankType, rankValueChange). The server pages through Leetify's match list (one request per about 120 matches), so the first call over the whole history takes a while; finished matches are kept for the life of the server process, so later calls only fetch what is new. A full history is large: use offset/limit or from/to when the client can. ${INTERNAL_UNITS}`,
       inputSchema: {
         from: dateArg("Only matches from this date on (default: the account's first match)"),
-        to: dateArg("Only matches up to this date (default: today)"),
-        data_sources: many('Only these platforms, e.g. ["matchmaking"] (Premier), ["faceit"], ["matchmaking_competitive"].'),
+        to: dateArg("Only matches up to this date (default: now)"),
+        data_sources: many('Only these platforms, e.g. ["matchmaking"] (Premier), ["faceit"], ["matchmaking_wingman"].'),
         map: z.string().optional().describe('Only this map, e.g. "de_mirage" or "mirage".'),
         offset: z.number().int().min(0).optional().describe("Skip this many of the newest matches (default 0)."),
         limit: z.number().int().min(1).optional().describe("How many matches to list (default: all)."),
-        stats: z.boolean().optional().describe("Also add Leetify's aim and utility details per match as aim_utility (KAST, Time to Damage, crosshair placement, accuracies, flashes, HE damage…; default false)."),
       },
     },
-    async (a: { from?: string; to?: string; data_sources?: string[]; map?: string; offset?: number; limit?: number; stats?: boolean }) => {
+    async (a: { from?: string; to?: string; data_sources?: string[]; map?: string; offset?: number; limit?: number }) => {
       const end = a.to ? new Date(iso(a.to, true)) : new Date();
-      let start: Date;
-      if (a.from) start = new Date(iso(a.from, false));
-      else {
-        const me = await h.resolve().then(h.steam64Of);
-        const first = await ctx.client.getProfile({ steam64: me }).then((p) => p.first_match_date, () => null);
-        start = new Date(first ? new Date(first).getTime() - 24 * 60 * 60_000 : "2023-09-01T00:00:00.000Z"); // CS2's release when unknown
-      }
+      const start = a.from ? new Date(iso(a.from, false)) : new Date(NO_PREVIOUS.end);
       if (!(start < end)) throw new LeetifyError("from must be before to.");
+      const period = { isPeriodSetManually: true, currentPeriod: { start: start.toISOString(), end: end.toISOString() }, previousPeriod: NO_PREVIOUS };
+      const [{ games }, unavailable] = await Promise.all([wholeHistory(start, end), internal!.gamesUnavailable(period).catch(() => null)]);
       const sources = a.data_sources?.map((d) => d.trim().toLowerCase());
-      // Month windows, a few at a time.
-      // Calendar months (UTC), so a later call asks for the same windows and finds the past ones kept.
-      const windows: [Date, Date][] = [];
-      for (let s = start; s < end; ) {
-        const next = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + 1, 1));
-        windows.push([s, next < end ? new Date(next.getTime() - 1) : end]);
-        s = next;
-      }
-      const found: Json[] = [];
-      for (let i = 0; i < windows.length; i += 6) {
-        const parts = await Promise.all(windows.slice(i, i + 6).map(([s, e]) => windowMatches(s, e, sources)));
-        for (const p of parts) found.push(...p);
-      }
       const wantMap = a.map?.trim().toLowerCase();
       const mapName = wantMap && !/^[a-z]{2}_/.test(wantMap) ? `de_${wantMap}` : wantMap;
-      const seen = new Set<string>();
-      const all = found
-        .filter((g) => g?.id && !seen.has(g.id) && seen.add(g.id) && (!mapName || g.mapName === mapName))
+      const all = games
+        .filter((g) => (!sources || sources.includes(g.dataSource)) && (!mapName || g.mapName === mapName))
         .sort((x, y) => String(y.finishedAt).localeCompare(String(x.finishedAt)));
       const by_data_source: Record<string, number> = {};
       for (const g of all) by_data_source[g.dataSource] = (by_data_source[g.dataSource] ?? 0) + 1;
       const offset = a.offset ?? 0;
       const limit = a.limit ?? all.length;
-      const page = all.slice(offset, offset + limit);
-      const { lines, missing } = await linesFor(page.map((g) => g.id), await h.resolve().then(h.steam64Of));
       return {
-        from: start.toISOString(),
+        from: a.from ? start.toISOString() : (all.at(-1)?.finishedAt ?? null),
         to: end.toISOString(),
         total: all.length,
         by_data_source,
+        unavailable: Array.isArray(unavailable)
+          ? unavailable.map((g: Json) => ({ game_id: g.id, finished_at: g.finishedAt, data_source: g.dataSource, status: g.status, faceit_match_id: g.faceitMatchId ?? undefined }))
+          : null,
         offset,
-        ...(missing ? { note: `Leetify sent no match line for ${missing} of these matches (still being processed, or the request failed): they have date, platform, map, score and result only.` } : {}),
-        matches: page.map((g) => {
-          const { steam64Id: _s, name: _n, id: _i, gameId: _g, gameFinishedAt: _f, utilityOnDeathValues: _u, heFoesDamages: _h, heFriendsDamages: _hf, ...ps } = g.playerStats ?? {};
-          const won = (Number(ps.ctRoundsWon) || 0) + (Number(ps.tRoundsWon) || 0);
-          const lost = (Number(ps.ctRoundsLost) || 0) + (Number(ps.tRoundsLost) || 0);
-          const line = lines.get(g.id);
-          const { steam64Id: _ls, collectibleAchievements: _ca, highlightStatus: _hs, ...ls } = line?.playerStats?.[0] ?? {};
-          return {
-            game_id: g.id,
-            finished_at: g.finishedAt,
-            data_source: g.dataSource,
-            map_name: g.mapName,
-            score: [won, lost],
-            result: won > lost ? "win" : won < lost ? "loss" : "tie",
-            ...ls,
-            ...(a.stats ? { aim_utility: ps } : {}),
-          };
+        matches: all.slice(offset, offset + limit).map((g) => {
+          const { steam64Id: _s, collectibleAchievements: _a, highlightStatus: _h, ...s } = g.playerStats?.[0] ?? {};
+          return { game_id: g.id, finished_at: g.finishedAt, data_source: g.dataSource, map_name: g.mapName, ...ownScore(g.score, s), ...s };
         }),
       };
     },

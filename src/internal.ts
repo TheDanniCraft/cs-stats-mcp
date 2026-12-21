@@ -244,8 +244,14 @@ export class InternalClient {
     return this.get("/general-data", params, true);
   }
 
-  gamesHistory(): Promise<{ games: Json[] }> {
-    return this.get("/v2/games/history", undefined, true);
+  /** The account's match list, as in the app: the newest matches (about 120-170) of the period in filters, or of Leetify's default. */
+  gamesHistory(filters?: Record<string, unknown>): Promise<{ games: Json[] }> {
+    return this.get("/v2/games/history", filters ? new URLSearchParams({ filters: JSON.stringify(filters) }) : undefined, true);
+  }
+
+  /** The account's matches Leetify could not process (status "error"), for the period in filters. */
+  gamesUnavailable(filters: Record<string, unknown>): Promise<Json[]> {
+    return this.get("/v2/games/unavailable", new URLSearchParams({ filters: JSON.stringify(filters) }), true);
   }
 
   focusAreas(): Promise<Json> {

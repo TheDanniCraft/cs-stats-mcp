@@ -377,53 +377,51 @@ describe("unofficial, with login", () => {
     assert.ok(internal.requests.length > before);
   });
 
-  test("get_all_matches: the whole history in windows, newest first, paged and filtered", async () => {
-    // 400 matches, one every 4 hours from 2025-06-01: about 180 a month, more than Leetify lists for one period.
+  test("get_all_matches: the whole history, every mode, newest first, paged and filtered", async () => {
+    // 400 matches, one every 4 hours from 2025-06-01: Leetify's match list sends 130 per answer.
     const t0 = Date.parse("2025-06-01T12:00:00.000Z");
     internal.history = Array.from({ length: 400 }, (_, i) => ({
       id: `h${i}`,
       finishedAt: new Date(t0 + i * 4 * 60 * 60_000).toISOString(),
       mapName: i % 2 ? "de_mirage" : "de_nuke",
-      dataSource: i % 4 === 0 ? "faceit" : "matchmaking",
+      dataSource: i % 4 === 0 ? "faceit" : i % 10 === 1 ? "matchmaking_wingman" : "matchmaking",
       won: 13,
       lost: i % 3 === 0 ? 13 : 7,
     }));
     try {
       const c = await connect("login");
-      const lineCalls = () => internal.requests.filter((r) => r.path.startsWith("/api/games/list-by-ids")).length;
-      const linesBefore = lineCalls();
-      const all = await call(c, "get_all_matches"); // no arguments: everything, from the account's first match
-      assert.equal(lineCalls() - linesBefore, 4, "match lines in batches of 100");
-      assert.equal(all.matches[0].matchResult, "win");
-      assert.equal(all.matches[0].dataSourceRanks.rankValueChange, -80);
-      assert.equal(typeof all.matches[0].hltvRating, "number");
-      assert.equal(all.note, undefined);
+      const pages = () => internal.requests.filter((r) => r.path.startsWith("/api/v2/games/history?")).length;
+      const before = pages();
+      const all = await call(c, "get_all_matches"); // no arguments: everything
+      assert.equal(pages() - before, 5, "pages backwards until nothing new comes");
       assert.equal(all.total, 400);
       assert.equal(all.matches.length, 400);
       assert.equal(all.matches[0].game_id, "h399");
       assert.equal(all.matches[399].game_id, "h0");
-      assert.deepEqual(all.by_data_source, { faceit: 100, matchmaking: 300 });
-      assert.deepEqual(all.matches[399].score, [13, 13]);
-      assert.equal(all.matches[399].result, "tie");
-      assert.equal(all.matches[1].result, "win");
-      assert.equal(all.matches[0].aim_utility, undefined);
+      assert.equal(all.from, "2025-06-01T12:00:00.000Z");
+      assert.deepEqual(all.by_data_source, { faceit: 100, matchmaking: 260, matchmaking_wingman: 40 });
+      assert.equal(all.matches[399].team_score, 13);
+      assert.equal(all.matches[399].matchResult, "tie");
+      assert.equal(all.matches[0].totalKills, 20);
+      assert.equal(all.matches[0].dataSourceRanks.rankValueChange, 50);
+      assert.equal(all.matches[0].steam64Id, undefined);
+      assert.equal(all.matches[0].collectibleAchievements, undefined);
+      assert.deepEqual(all.unavailable, [{ game_id: "u1", finished_at: "2025-08-19T21:42:50.000Z", data_source: "faceit", status: "error", faceit_match_id: "1-abc" }]);
 
-      // Months that are over are kept: a second call only asks again for the current month.
-      const periodCalls = () => internal.requests.filter((r) => r.path.startsWith("/api/v2/aim/by-periods")).length;
-      const before = periodCalls();
+      // Finished matches are kept: a second call asks Leetify for one page only.
+      const again = pages();
       assert.equal((await call(c, "get_all_matches")).total, 400);
-      assert.equal(periodCalls() - before, 1);
-      assert.equal(lineCalls() - linesBefore, 4, "match lines are kept too");
+      assert.equal(pages() - again, 1);
 
-      const page = await call(c, "get_all_matches", { from: "2025-05-01", offset: 10, limit: 5, stats: true });
+      const page = await call(c, "get_all_matches", { offset: 10, limit: 5 });
       assert.deepEqual(page.matches.map((m: { game_id: string }) => m.game_id), ["h389", "h388", "h387", "h386", "h385"]);
-      assert.equal(page.matches[0].aim_utility.aimRating, 50);
-      assert.equal(page.matches[0].aim_utility.steam64Id, undefined);
-      assert.equal(page.matches[0].steam64Id, undefined);
 
-      const faceit = await call(c, "get_all_matches", { from: "2025-05-01", data_sources: ["faceit"], map: "nuke" });
+      const faceit = await call(c, "get_all_matches", { data_sources: ["faceit"], map: "nuke" });
       assert.equal(faceit.total, 100);
       assert.ok(faceit.matches.every((m: { data_source: string; map_name: string }) => m.data_source === "faceit" && m.map_name === "de_nuke"));
+
+      const june = await call(c, "get_all_matches", { from: "2025-06-01", to: "2025-06-10" });
+      assert.equal(june.total, 6 * 9 + 3); // 1 June 12:00 to 10 June 23:59, every 4 hours
     } finally {
       internal.history = undefined;
     }
