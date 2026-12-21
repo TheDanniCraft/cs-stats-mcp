@@ -332,7 +332,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
         .filter((m) => m.finishedAt >= r.start && m.finishedAt <= r.end)
         .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))
         .slice(0, 130)
-        .map((m) => ({ id: m.id, finishedAt: m.finishedAt, dataSource: m.dataSource, mapName: m.mapName, status: "ready", score: [m.won, m.lost], playerStats: [{ steam64Id: ME, collectibleAchievements: {}, ctRoundsWon: m.won, ctRoundsLost: m.lost, tRoundsWon: 0, tRoundsLost: 0, totalKills: 20, totalDeaths: 15, dpr: 80, hltvRating: 1.1, matchResult: m.won > m.lost ? "win" : m.won < m.lost ? "loss" : "tie", dataSourceRanks: { rankValue: 13000, rankType: 11, rankValueChange: 50 } }] }));
+        .map((m) => ({ id: m.id, finishedAt: m.finishedAt, dataSource: m.dataSource, mapName: m.mapName, status: "ready", score: [m.won, m.lost], playerStats: [{ steam64Id: ME, collectibleAchievements: {}, ctRoundsWon: m.won, ctRoundsLost: m.lost, tRoundsWon: 0, tRoundsLost: 0, totalKills: 20, totalDeaths: 15, dpr: 80, hltvRating: 1.1, matchResult: m.won > m.lost ? "win" : m.won < m.lost ? "loss" : "tie", dataSourceRanks: m.dataSource === "faceit" ? { rankValue: 4, externalPlayerId: "f-1", rankValueChange: 0 } : m.dataSource === "matchmaking_wingman" ? { rankValue: 13, rankType: 7, rankValueChange: 1 } : { rankValue: 13000, rankType: 11, rankValueChange: 50 } }] }));
       return send(200, { games });
     }
     if (p === "/v2/games/unavailable") return send(200, [{ id: "u1", finishedAt: "2025-08-19T21:42:50.000Z", dataSource: "faceit", status: "error", faceitMatchId: "1-abc", mapName: null, score: null, playerStats: [] }]);

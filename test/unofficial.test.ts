@@ -57,7 +57,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_round_recap", "get_match_rating_breakdown", "get_match_duels"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
-  "get_spray_control", "get_period_comparison", "get_all_matches", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
+  "get_spray_control", "get_period_comparison", "get_all_matches", "get_rank_progression", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
   "get_head_to_head", "get_match_vs_average", "get_achievements", "get_duel_trends", "get_gear", "get_match_replay", "get_sessions",
 ];
 
@@ -422,6 +422,30 @@ describe("unofficial, with login", () => {
 
       const june = await call(c, "get_all_matches", { from: "2025-06-01", to: "2025-06-10" });
       assert.equal(june.total, 6 * 9 + 3); // 1 June 12:00 to 10 June 23:59, every 4 hours
+
+      // Table: column names once, values per match; the json default stays as it was.
+      const table = await call(c, "get_all_matches", { format: "table", limit: 2 });
+      assert.deepEqual(table.matches.columns.slice(0, 3), ["finished_at", "data_source", "map_name"]);
+      assert.equal(table.matches.rows.length, 2);
+      assert.equal(table.matches.rows[0][table.matches.columns.indexOf("rank_change")], 50);
+      const picked = await call(c, "get_all_matches", { format: "table", fields: ["game_id", "totalKills"], limit: 1 });
+      assert.deepEqual(picked.matches, { columns: ["game_id", "totalKills"], rows: [["h399", 20]] });
+      assert.match(await callError(c, "get_all_matches", { format: "table", fields: ["kills"] }), /Unknown field: kills\. Fields: .*totalKills/);
+
+      // Rank after every ranked match, per mode, with names.
+      const ranks = await call(c, "get_rank_progression");
+      assert.equal(ranks.total, 400);
+      assert.deepEqual(ranks.by_mode, { premier: 260, wingman: 40, faceit: 100 });
+      assert.deepEqual(ranks.matches[0], { finished_at: all.matches[0].finished_at, mode: "premier", data_source: "matchmaking", map_name: "de_mirage", rank: 13000, rank_name: null, rank_change: 50, matchResult: "tie", game_id: "h399" }); // 399 % 3 === 0: a tie
+      const wingman = ranks.matches.find((m: { mode: string }) => m.mode === "wingman");
+      assert.equal(wingman.rank_name, "Master Guardian Elite");
+      assert.equal(ranks.matches.find((m: { mode: string }) => m.mode === "faceit").rank_name, "FACEIT Level 4");
+      const faceitOnly = await call(c, "get_rank_progression", { modes: ["faceit"], format: "table", limit: 3 });
+      assert.equal(faceitOnly.total, 100);
+      assert.deepEqual(faceitOnly.matches.columns, ["finished_at", "mode", "map_name", "rank", "rank_name", "rank_change", "matchResult", "game_id"]);
+      const withId = await call(c, "get_rank_progression", { format: "table", fields: ["game_id", "rank"], limit: 1 });
+      assert.deepEqual(withId.matches, { columns: ["game_id", "rank"], rows: [["h399", 13000]] });
+      assert.equal(faceitOnly.matches.rows.length, 3);
     } finally {
       internal.history = undefined;
     }

@@ -1063,51 +1063,131 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     return { games, requests };
   }
 
+  /** The matches of the account in a period, filtered, newest first, with the matches Leetify could not process. */
+  async function collectMatches(a: { from?: string; to?: string; data_sources?: string[]; map?: string }) {
+    const end = a.to ? new Date(iso(a.to, true)) : new Date();
+    const start = a.from ? new Date(iso(a.from, false)) : new Date(NO_PREVIOUS.end);
+    if (!(start < end)) throw new LeetifyError("from must be before to.");
+    const period = { isPeriodSetManually: true, currentPeriod: { start: start.toISOString(), end: end.toISOString() }, previousPeriod: NO_PREVIOUS };
+    const [{ games }, unavailable] = await Promise.all([wholeHistory(start, end), internal!.gamesUnavailable(period).catch(() => null)]);
+    const sources = a.data_sources?.map((d) => d.trim().toLowerCase());
+    const wantMap = a.map?.trim().toLowerCase();
+    const mapName = wantMap && !/^[a-z]{2}_/.test(wantMap) ? `de_${wantMap}` : wantMap;
+    const all = games
+      .filter((g) => (!sources || sources.includes(g.dataSource)) && (!mapName || g.mapName === mapName))
+      .sort((x, y) => String(y.finishedAt).localeCompare(String(x.finishedAt)));
+    return { start, end, all, unavailable: Array.isArray(unavailable) ? unavailable : null, fromGiven: !!a.from };
+  }
+
+  /** Rows as { columns, rows }: the column names once, then one array of values per row. */
+  function asTable(rows: Json[], fields: string[] | undefined, defaults: string[]) {
+    const columns = fields?.length ? fields.map((f) => f.trim()) : defaults;
+    const known = new Set(rows.flatMap((r) => Object.keys(r)));
+    // Only columns asked for are checked: a default column Leetify left out stays empty (null).
+    const unknown = fields?.length && rows.length ? columns.filter((c) => !known.has(c)) : [];
+    if (unknown.length) throw new LeetifyError(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. Fields: ${[...known].join(", ")}.`);
+    return { columns, rows: rows.map((r) => columns.map((c) => r[c] ?? null)) };
+  }
+  const formatArg = z.enum(["json", "table"]).optional().describe('"json" (default): one object per match. "table": the column names once, then one array of values per match; much smaller, for clients with a size limit per answer (language models: use "table").');
+
+  const matchFilters = {
+    from: dateArg("Only matches from this date on (default: the account's first match)"),
+    to: dateArg("Only matches up to this date (default: now)"),
+    data_sources: many('Only these platforms, e.g. ["matchmaking"] (Premier), ["faceit"], ["matchmaking_wingman"].'),
+    map: z.string().optional().describe('Only this map, e.g. "de_mirage" or "mirage".'),
+    offset: z.number().int().min(0).optional().describe("Skip this many of the newest matches (default 0)."),
+    limit: z.number().int().min(1).optional().describe("How many matches to list (default: all)."),
+  };
+  const SIZE_NOTE = "Without arguments the answer holds every match and is large (about 800 characters per match as json, megabytes for a long history): fine for programs, but far too large for a language model's tool answer. Language models: use format \"table\" (fields picks the columns) and page with limit and offset (or from/to): about 250 matches of get_all_matches or 300 entries of get_rank_progression per call fit a typical client's limit.";
+
   tool(
     "get_all_matches",
     "login",
     {
       title: "Get all matches",
       summary: "Every match of the Leetify account, back to its first one (not only the last 100 or 120), in every mode (Premier, Competitive, Wingman, FACEIT, Rush, uploaded demos…), with the same per-match values as get_account_match_history: date, platform, map, score, kills, deaths, assists, damage, ADR, K/D, headshot share, multi-kills, HLTV and Leetify Rating (also per side), aim/positioning/utility, match result, rank and rank change.",
-      details: `Works without any argument: then it lists every match of the account. Newest first; "total" counts the matches found, "matches" holds them all, or the page asked for (offset, limit); "by_data_source" counts them per platform. "unavailable" lists matches Leetify knows of but could not process (no stats). The fields are Leetify's match line for the player, as in get_account_match_history: team_score/enemy_score from the player's rounds per side, totalKills, totalDeaths, totalAssists, totalDamage, dpr = ADR, kdRatio, hsp, multi2k…multi5k, hltvRating, leetifyRating, ctLeetifyRating, tLeetifyRating, aim, positioning, utility, matchResult, dataSourceRanks (rankValue, rankType, rankValueChange). The server pages through Leetify's match list (one request per about 120 matches), so the first call over the whole history takes a while; finished matches are kept for the life of the server process, so later calls only fetch what is new. A full history is large: use offset/limit or from/to when the client can. ${INTERNAL_UNITS}`,
+      details: `Works without any argument: then it lists every match of the account. ${SIZE_NOTE} Newest first; "total" counts the matches found, "matches" holds them all, or the page asked for (offset, limit); "by_data_source" counts them per platform. "unavailable" lists matches Leetify knows of but could not process (no stats). The fields are Leetify's match line for the player, as in get_account_match_history: team_score/enemy_score from the player's rounds per side, totalKills, totalDeaths, totalAssists, totalDamage, dpr = ADR, kdRatio, hsp, multi2k…multi5k, hltvRating, leetifyRating, ctLeetifyRating, tLeetifyRating, aim, positioning, utility, matchResult, dataSourceRanks (rankValue, rankType, rankValueChange; in "table" also as the columns rank and rank_change). The server pages through Leetify's match list (one request per about 120 matches), so the first call over the whole history takes a while; finished matches are kept for the life of the server process, so later calls only fetch what is new. ${INTERNAL_UNITS}`,
       inputSchema: {
-        from: dateArg("Only matches from this date on (default: the account's first match)"),
-        to: dateArg("Only matches up to this date (default: now)"),
-        data_sources: many('Only these platforms, e.g. ["matchmaking"] (Premier), ["faceit"], ["matchmaking_wingman"].'),
-        map: z.string().optional().describe('Only this map, e.g. "de_mirage" or "mirage".'),
-        offset: z.number().int().min(0).optional().describe("Skip this many of the newest matches (default 0)."),
-        limit: z.number().int().min(1).optional().describe("How many matches to list (default: all)."),
+        ...matchFilters,
+        format: formatArg,
+        fields: many('Only with format "table": the columns, e.g. ["finished_at", "data_source", "map_name", "matchResult", "totalKills", "totalDeaths", "dpr", "rank", "rank_change"]. Default: date, platform, map, score, result, kills, deaths, ADR, HLTV and Leetify Rating, rank and rank change.'),
       },
     },
-    async (a: { from?: string; to?: string; data_sources?: string[]; map?: string; offset?: number; limit?: number }) => {
-      const end = a.to ? new Date(iso(a.to, true)) : new Date();
-      const start = a.from ? new Date(iso(a.from, false)) : new Date(NO_PREVIOUS.end);
-      if (!(start < end)) throw new LeetifyError("from must be before to.");
-      const period = { isPeriodSetManually: true, currentPeriod: { start: start.toISOString(), end: end.toISOString() }, previousPeriod: NO_PREVIOUS };
-      const [{ games }, unavailable] = await Promise.all([wholeHistory(start, end), internal!.gamesUnavailable(period).catch(() => null)]);
-      const sources = a.data_sources?.map((d) => d.trim().toLowerCase());
-      const wantMap = a.map?.trim().toLowerCase();
-      const mapName = wantMap && !/^[a-z]{2}_/.test(wantMap) ? `de_${wantMap}` : wantMap;
-      const all = games
-        .filter((g) => (!sources || sources.includes(g.dataSource)) && (!mapName || g.mapName === mapName))
-        .sort((x, y) => String(y.finishedAt).localeCompare(String(x.finishedAt)));
+    async (a: { from?: string; to?: string; data_sources?: string[]; map?: string; offset?: number; limit?: number; format?: "json" | "table"; fields?: string[] }) => {
+      const { start, end, all, unavailable, fromGiven } = await collectMatches(a);
       const by_data_source: Record<string, number> = {};
       for (const g of all) by_data_source[g.dataSource] = (by_data_source[g.dataSource] ?? 0) + 1;
       const offset = a.offset ?? 0;
       const limit = a.limit ?? all.length;
+      const matches = all.slice(offset, offset + limit).map((g) => {
+        const { steam64Id: _s, collectibleAchievements: _a, highlightStatus: _h, ...s } = g.playerStats?.[0] ?? {};
+        return { game_id: g.id, finished_at: g.finishedAt, data_source: g.dataSource, map_name: g.mapName, ...ownScore(g.score, s), ...s };
+      });
       return {
-        from: a.from ? start.toISOString() : (all.at(-1)?.finishedAt ?? null),
+        from: fromGiven ? start.toISOString() : (all.at(-1)?.finishedAt ?? null),
         to: end.toISOString(),
         total: all.length,
         by_data_source,
-        unavailable: Array.isArray(unavailable)
-          ? unavailable.map((g: Json) => ({ game_id: g.id, finished_at: g.finishedAt, data_source: g.dataSource, status: g.status, faceit_match_id: g.faceitMatchId ?? undefined }))
-          : null,
+        unavailable: unavailable?.map((g: Json) => ({ game_id: g.id, finished_at: g.finishedAt, data_source: g.dataSource, status: g.status, faceit_match_id: g.faceitMatchId ?? undefined })) ?? null,
         offset,
-        matches: all.slice(offset, offset + limit).map((g) => {
-          const { steam64Id: _s, collectibleAchievements: _a, highlightStatus: _h, ...s } = g.playerStats?.[0] ?? {};
-          return { game_id: g.id, finished_at: g.finishedAt, data_source: g.dataSource, map_name: g.mapName, ...ownScore(g.score, s), ...s };
-        }),
+        ...(a.format === "table"
+          ? {
+              matches: asTable(
+                matches.map((m: Json) => ({ ...m, rank: m.dataSourceRanks?.rankValue ?? null, rank_change: m.dataSourceRanks?.rankValueChange ?? null })),
+                a.fields,
+                ["finished_at", "data_source", "map_name", "team_score", "enemy_score", "matchResult", "totalKills", "totalDeaths", "dpr", "hltvRating", "leetifyRating", "rank", "rank_change", "game_id"],
+              ),
+            }
+          : { matches }),
+      };
+    },
+  );
+
+  tool(
+    "get_rank_progression",
+    "login",
+    {
+      title: "Get rank progression",
+      summary: "The rank after every ranked match of the Leetify account, back to its first match: Premier CS Rating, Competitive skill group (per map), Wingman skill group and FACEIT level, each with the change the match brought.",
+      details: `Works without any argument: then it lists every ranked match. Newest first, one entry per match that has a rank: finished_at, mode (premier, competitive, wingman, faceit), data_source, map_name, rank (Premier: CS Rating; Competitive/Wingman: skill group 1-18; FACEIT: level 1-10), rank_name (the skill group or FACEIT level as a name), rank_change (Premier: CS Rating won or lost; Competitive/Wingman: skill groups up or down; FACEIT: Leetify sends 0), matchResult, game_id. Matches without a rank (unranked, Rush, uploaded demos) are left out. Leetify has no FACEIT Elo per match: get_faceit_elo_history has the Elo the server stored. ${SIZE_NOTE}`,
+      inputSchema: {
+        ...matchFilters,
+        modes: z.array(z.enum(["premier", "competitive", "wingman", "faceit"])).optional().describe("Only these modes (default: all)."),
+        format: formatArg,
+        fields: many('Only with format "table": the columns. Default: finished_at, mode, map_name, rank, rank_name, rank_change, matchResult, game_id (for get_match_details); data_source on request.'),
+      },
+    },
+    async (a: { from?: string; to?: string; data_sources?: string[]; map?: string; offset?: number; limit?: number; modes?: string[]; format?: "json" | "table"; fields?: string[] }) => {
+      const { all } = await collectMatches(a);
+      const ranked = all
+        .map((g) => {
+          const st = g.playerStats?.[0] ?? {};
+          const r = st.dataSourceRanks;
+          const mode = g.dataSource === "faceit" ? "faceit" : RANK_MODES[String(r?.rankType)];
+          if (!mode || !r || !(Number(r.rankValue) > 0)) return null;
+          const value = Number(r.rankValue);
+          return {
+            finished_at: g.finishedAt,
+            mode,
+            data_source: g.dataSource,
+            map_name: g.mapName,
+            rank: value,
+            rank_name: mode === "faceit" ? `FACEIT Level ${value}` : mode === "premier" ? null : (SKILL_GROUPS[value - 1] ?? null),
+            rank_change: typeof r.rankValueChange === "number" ? r.rankValueChange : null,
+            matchResult: st.matchResult ?? null,
+            game_id: g.id,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => !!x && (!a.modes?.length || a.modes.includes(x.mode)));
+      const by_mode: Record<string, number> = {};
+      for (const r of ranked) by_mode[r.mode] = (by_mode[r.mode] ?? 0) + 1;
+      const offset = a.offset ?? 0;
+      const page = ranked.slice(offset, offset + (a.limit ?? ranked.length));
+      return {
+        total: ranked.length,
+        by_mode,
+        offset,
+        matches: a.format === "table" ? asTable(page, a.fields, ["finished_at", "mode", "map_name", "rank", "rank_name", "rank_change", "matchResult", "game_id"]) : page,
       };
     },
   );
@@ -1648,6 +1728,11 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     },
   );
 }
+
+/** rankType of Leetify's match ranks. FACEIT matches carry the level without a rankType. */
+const RANK_MODES: Record<string, "premier" | "competitive" | "wingman"> = { "11": "premier", "12": "competitive", "7": "wingman" };
+/** CS2 skill groups 1-18 (Competitive and Wingman). */
+const SKILL_GROUPS = ["Silver I", "Silver II", "Silver III", "Silver IV", "Silver Elite", "Silver Elite Master", "Gold Nova I", "Gold Nova II", "Gold Nova III", "Gold Nova Master", "Master Guardian I", "Master Guardian II", "Master Guardian Elite", "Distinguished Master Guardian", "Legendary Eagle", "Legendary Eagle Master", "Supreme Master First Class", "The Global Elite"];
 
 // ── Shaping helpers ──────────────────────────────────────────────────────────
 
