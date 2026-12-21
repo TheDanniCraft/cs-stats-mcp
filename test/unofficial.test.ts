@@ -57,7 +57,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_round_recap", "get_match_rating_breakdown", "get_match_duels"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
-  "get_spray_control", "get_period_comparison", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
+  "get_spray_control", "get_period_comparison", "get_all_matches", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
   "get_head_to_head", "get_match_vs_average", "get_achievements", "get_duel_trends", "get_gear", "get_match_replay", "get_sessions",
 ];
 
@@ -375,6 +375,43 @@ describe("unofficial, with login", () => {
     assert.equal(sent.currentPeriod.start, "2026-01-01T00:00:00.000Z");
     assert.deepEqual(sent.dataSources, ["faceit"]);
     assert.ok(internal.requests.length > before);
+  });
+
+  test("get_all_matches: the whole history in windows, newest first, paged and filtered", async () => {
+    // 400 matches, one every 4 hours from 2025-06-01: about 180 a month, more than Leetify lists for one period.
+    const t0 = Date.parse("2025-06-01T12:00:00.000Z");
+    internal.history = Array.from({ length: 400 }, (_, i) => ({
+      id: `h${i}`,
+      finishedAt: new Date(t0 + i * 4 * 60 * 60_000).toISOString(),
+      mapName: i % 2 ? "de_mirage" : "de_nuke",
+      dataSource: i % 4 === 0 ? "faceit" : "matchmaking",
+      won: 13,
+      lost: i % 3 === 0 ? 13 : 7,
+    }));
+    try {
+      const c = await connect("login");
+      const all = await call(c, "get_all_matches", { from: "2025-05-01", limit: 500 });
+      assert.equal(all.total, 400);
+      assert.equal(all.matches.length, 400);
+      assert.equal(all.matches[0].game_id, "h399");
+      assert.equal(all.matches[399].game_id, "h0");
+      assert.deepEqual(all.by_data_source, { faceit: 100, matchmaking: 300 });
+      assert.deepEqual(all.matches[399].score, [13, 13]);
+      assert.equal(all.matches[399].result, "tie");
+      assert.equal(all.matches[1].result, "win");
+      assert.equal(all.matches[0].stats, undefined);
+
+      const page = await call(c, "get_all_matches", { from: "2025-05-01", offset: 10, limit: 5, stats: true });
+      assert.deepEqual(page.matches.map((m: { game_id: string }) => m.game_id), ["h389", "h388", "h387", "h386", "h385"]);
+      assert.equal(page.matches[0].stats.aimRating, 50);
+      assert.equal(page.matches[0].stats.steam64Id, undefined);
+
+      const faceit = await call(c, "get_all_matches", { from: "2025-05-01", data_sources: ["faceit"], map: "nuke" });
+      assert.equal(faceit.total, 100);
+      assert.ok(faceit.matches.every((m: { data_source: string; map_name: string }) => m.data_source === "faceit" && m.map_name === "de_nuke"));
+    } finally {
+      internal.history = undefined;
+    }
   });
 
   test("get_weapon_stats: per weapon, ratios from totals", async () => {

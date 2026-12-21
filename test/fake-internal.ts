@@ -15,6 +15,8 @@ export interface FakeInternal {
   requests: { method: string; path: string; authorization?: string; body?: string }[];
   /** FACEIT Elo in the profile side panel (default 945). */
   faceitElo?: number;
+  /** When set, the period endpoint lists these matches by the period asked for (newest first, at most 130), like Leetify. */
+  history?: { id: string; finishedAt: string; mapName: string; dataSource: string; won: number; lost: number }[];
   close(): Promise<void>;
 }
 
@@ -252,6 +254,18 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     }
     if (p === "/sessions/individual") {
       return send(200, { sessions: [{ startedAt: "2026-01-01T19:00:00.000Z", duration: 3600, dataSource: "matchmaking", matchResults: { win: 1, loss: 0, tie: 0 }, games: [{ id: GAME, mapName: "de_mirage", score: [6, 13], playerStats: [{ hltvRating: 1.2, collectibleAchievements: {}, ctRoundsWon: 5, tRoundsWon: 8, ctRoundsLost: 2, tRoundsLost: 4 }] }], players: [{ name: "Test Player", steam64Id: ME, rank: 13000, rankChange: 120, totalLeetifyRating: { value: 0.04, avg: 0.01 }, steamAvatarUrl: "x" }], highlights: [] }, { startedAt: "2025-12-30T19:00:00.000Z", games: [], players: [] }] });
+    }
+    if (p === "/v2/aim/by-periods" && api.history) {
+      const f = JSON.parse(url.searchParams.get("filters") ?? "{}");
+      const inPeriod = (range: { start: string; end: string } | undefined) =>
+        range
+          ? api.history!
+              .filter((m) => m.finishedAt >= range.start && m.finishedAt <= range.end && (!f.dataSources || f.dataSources.includes(m.dataSource)))
+              .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))
+              .slice(0, 130)
+              .map((m) => ({ id: m.id, finishedAt: m.finishedAt, mapName: m.mapName, dataSource: m.dataSource, playerStats: { steam64Id: ME, gameId: m.id, ctRoundsWon: m.won, ctRoundsLost: m.lost, tRoundsWon: 0, tRoundsLost: 0, aimRating: 50 } }))
+          : [];
+      return send(200, { steam64Id: ME, currentPeriodGames: inPeriod(f.currentPeriod), previousPeriodGames: inPeriod(f.previousPeriod), weaponsForSprays: [], playerSprays: [] });
     }
     if (p === "/v2/aim/by-periods") {
       const g = (aim: number, reactionTime: number) => ({ id: GAME, finishedAt: "2026-01-01T20:00:00.000Z", playerStats: { aimRating: aim, reactionTime } });

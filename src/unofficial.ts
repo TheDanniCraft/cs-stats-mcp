@@ -1028,6 +1028,91 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     },
   );
 
+  // Leetify lists at most about 130 matches per period, newest first: walk the history in
+  // windows and split a window that comes back that full.
+  const WINDOW_FULL = 100;
+  const MONTH_MS = 31 * 24 * 60 * 60_000;
+  const NO_PREVIOUS = { start: "2012-01-01T00:00:00.000Z", end: "2012-01-01T00:00:01.000Z" }; // keeps the unused second period empty
+  async function matchesBetween(start: Date, end: Date, dataSources: string[] | undefined, depth = 0): Promise<Json[]> {
+    const filters: Json = { isPeriodSetManually: true, currentPeriod: { start: start.toISOString(), end: end.toISOString() }, previousPeriod: NO_PREVIOUS };
+    if (dataSources?.length) filters.dataSources = dataSources;
+    const games: Json[] = (await internal!.aimByPeriods(filters)).currentPeriodGames ?? [];
+    if (games.length < WINDOW_FULL || depth >= 8 || end.getTime() - start.getTime() < 60 * 60_000) return games;
+    const mid = new Date((start.getTime() + end.getTime()) / 2);
+    const [a, b] = await Promise.all([matchesBetween(start, mid, dataSources, depth + 1), matchesBetween(mid, end, dataSources, depth + 1)]);
+    return [...a, ...b];
+  }
+
+  tool(
+    "get_all_matches",
+    "login",
+    {
+      title: "Get all matches",
+      summary: "Every match of the Leetify account, back to its first one (not only the last 100 or 120): date, platform, map, rounds won and lost, result, and per match Leetify's aim and utility values (aim rating, KAST, Time to Damage, crosshair placement, accuracies, flashes, HE damage…).",
+      details: `The server collects the list from Leetify month by month, so the first call over the whole history takes a while (one request per month played). Newest first; "total" counts all matches found for the filters, "matches" holds the page asked for (offset, limit). "by_data_source" counts them per platform. "score" is [rounds won, rounds lost] from the player's side and "result" win/loss/tie, both from the player's rounds per side. Kills, deaths, ADR and rank changes are not in this list: get_match_details (by game_id) has them for any match. ${INTERNAL_UNITS}`,
+      inputSchema: {
+        from: dateArg("Only matches from this date on (default: the account's first match)"),
+        to: dateArg("Only matches up to this date (default: today)"),
+        data_sources: many('Only these platforms, e.g. ["matchmaking"] (Premier), ["faceit"], ["matchmaking_competitive"].'),
+        map: z.string().optional().describe('Only this map, e.g. "de_mirage" or "mirage".'),
+        offset: z.number().int().min(0).optional().describe("Skip this many of the newest matches (default 0)."),
+        limit: z.number().int().min(1).max(500).optional().describe("How many matches to list (default 100, at most 500)."),
+        stats: z.boolean().optional().describe("Add Leetify's per-match aim and utility values to each match (default false: date, platform, map, score and result only)."),
+      },
+    },
+    async (a: { from?: string; to?: string; data_sources?: string[]; map?: string; offset?: number; limit?: number; stats?: boolean }) => {
+      const end = a.to ? new Date(iso(a.to, true)) : new Date();
+      let start: Date;
+      if (a.from) start = new Date(iso(a.from, false));
+      else {
+        const me = await h.resolve().then(h.steam64Of);
+        const first = await ctx.client.getProfile({ steam64: me }).then((p) => p.first_match_date, () => null);
+        start = new Date(first ? new Date(first).getTime() - 24 * 60 * 60_000 : "2023-09-01T00:00:00.000Z"); // CS2's release when unknown
+      }
+      if (!(start < end)) throw new LeetifyError("from must be before to.");
+      const sources = a.data_sources?.map((d) => d.trim().toLowerCase());
+      // Month windows, a few at a time.
+      const windows: [Date, Date][] = [];
+      for (let s = start.getTime(); s < end.getTime(); s += MONTH_MS) windows.push([new Date(s), new Date(Math.min(s + MONTH_MS, end.getTime()))]);
+      const found: Json[] = [];
+      for (let i = 0; i < windows.length; i += 4) {
+        const parts = await Promise.all(windows.slice(i, i + 4).map(([s, e]) => matchesBetween(s, e, sources)));
+        for (const p of parts) found.push(...p);
+      }
+      const wantMap = a.map?.trim().toLowerCase();
+      const mapName = wantMap && !/^[a-z]{2}_/.test(wantMap) ? `de_${wantMap}` : wantMap;
+      const seen = new Set<string>();
+      const all = found
+        .filter((g) => g?.id && !seen.has(g.id) && seen.add(g.id) && (!mapName || g.mapName === mapName))
+        .sort((x, y) => String(y.finishedAt).localeCompare(String(x.finishedAt)));
+      const by_data_source: Record<string, number> = {};
+      for (const g of all) by_data_source[g.dataSource] = (by_data_source[g.dataSource] ?? 0) + 1;
+      const offset = a.offset ?? 0;
+      const limit = a.limit ?? 100;
+      return {
+        from: start.toISOString(),
+        to: end.toISOString(),
+        total: all.length,
+        by_data_source,
+        offset,
+        matches: all.slice(offset, offset + limit).map((g) => {
+          const { steam64Id: _s, name: _n, id: _i, gameId: _g, gameFinishedAt: _f, utilityOnDeathValues: _u, heFoesDamages: _h, heFriendsDamages: _hf, ...ps } = g.playerStats ?? {};
+          const won = (Number(ps.ctRoundsWon) || 0) + (Number(ps.tRoundsWon) || 0);
+          const lost = (Number(ps.ctRoundsLost) || 0) + (Number(ps.tRoundsLost) || 0);
+          return {
+            game_id: g.id,
+            finished_at: g.finishedAt,
+            data_source: g.dataSource,
+            map_name: g.mapName,
+            score: [won, lost],
+            result: won > lost ? "win" : won < lost ? "loss" : "tie",
+            ...(a.stats ? { stats: ps } : {}),
+          };
+        }),
+      };
+    },
+  );
+
   tool(
     "get_weapon_stats",
     "login",

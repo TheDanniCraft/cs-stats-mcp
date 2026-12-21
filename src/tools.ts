@@ -198,7 +198,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Get match history",
       description:
-        "A player's recent matches (GET /v3/profile/matches, up to 100), newest first. By default one compact line per match with Leetify's values unchanged (map, outcome read from the team scores, kills/deaths/assists, kd_ratio, dpr, headshot kills, accuracy_head, Leetify Rating, game_id). Set full=true for all ~60 stats of this player per match (large). For the other nine players of a match use get_match with its game_id." + " " + PER_MATCH_UNITS,
+        "A player's recent matches (GET /v3/profile/matches, up to 100), newest first. By default one compact line per match with Leetify's values unchanged (map, outcome read from the team scores, kills/deaths/assists, kd_ratio, dpr, headshot kills, accuracy_head, Leetify Rating, game_id). Set full=true for all ~60 stats of this player per match (large). For the other nine players of a match use get_match with its game_id. For matches older than these 100, use get_all_matches (needs the Leetify login on a personal instance)." + " " + PER_MATCH_UNITS,
       inputSchema: {
         player,
         matches: matchCount(20),
