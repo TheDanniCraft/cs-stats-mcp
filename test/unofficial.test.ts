@@ -58,7 +58,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_round_recap", "get_match_rating_breakdown", "get_match_duels"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
-  "get_spray_control", "get_period_comparison", "get_all_matches", "get_rank_progression", "get_season_matches", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
+  "get_spray_control", "get_period_comparison", "get_all_matches", "get_rank_progression", "get_premier_season_matches", "get_faceit_season_matches", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
   "get_head_to_head", "get_match_vs_average", "get_achievements", "get_duel_trends", "get_gear", "get_match_replay", "get_sessions",
 ];
 
@@ -448,44 +448,65 @@ describe("unofficial, with login", () => {
       assert.deepEqual(withId.matches, { columns: ["game_id", "rank"], rows: [["h399", 13000]] });
       assert.equal(faceitOnly.matches.rows.length, 3);
 
-      // The current season, Premier and FACEIT, one short line per match: small, without arguments.
-      const season = await call(c, "get_season_matches");
-      assert.equal(season.season, 5);
-      assert.equal(season.from, "2025-07-15T00:00:00.000Z");
-      assert.deepEqual(season.by_mode, { premier: 91, faceit: 34 });
-      assert.equal(season.total, 125);
-      assert.deepEqual(season.matches[0], { finished_at: all.matches[0].finished_at, mode: "premier", map_name: "de_mirage", rank: 13000, rank_change: 50, result: "tie", kills: 20, deaths: 15, leetify_rating: null, game_id: "h399" });
-      const s4 = await call(c, "get_season_matches", { season: 4, modes: ["wingman"] });
-      assert.equal(s4.to, "2025-07-14T23:59:59.999Z");
-      assert.deepEqual(s4.by_mode, { wingman: 26 });
-      assert.match(await callError(c, "get_season_matches", { season: 9 }), /No season 9\. Seasons: 4, 5\./);
-      // No FACEIT season dates stored (no FACEIT_ELO_DB here): FACEIT follows the Premier season.
-      assert.deepEqual([season.faceit_season, season.faceit_window, season.faceit_from], [null, "premier_season", season.from]);
-      assert.match(await callError(c, "get_season_matches", { faceit_season: 9 }), /No start stored for FACEIT season 9\. Store it with import_faceit_elo/);
+      // The current Premier season, one short line per match: small, without arguments.
+      const season = await call(c, "get_premier_season_matches");
+      assert.deepEqual([season.season, season.from, season.total], [5, "2025-07-15T00:00:00.000Z", 91]);
+      assert.deepEqual(season.matches[0], { finished_at: all.matches[0].finished_at, map_name: "de_mirage", rank: 13000, rank_change: 50, result: "tie", kills: 20, deaths: 15, leetify_rating: null, game_id: "h399" });
+      const s4 = await call(c, "get_premier_season_matches", { season: 4 });
+      assert.deepEqual([s4.to, s4.total], ["2025-07-14T23:59:59.999Z", 169]);
+      assert.match(await callError(c, "get_premier_season_matches", { season: 9 }), /No season 9\. Seasons: 4, 5\./);
     } finally {
       internal.history = undefined;
     }
   });
 
-  test("get_season_matches: FACEIT matches follow the FACEIT season starts stored with import_faceit_elo", async () => {
-    // One FACEIT match every 6 hours around the change from FACEIT season 8 to 9 (2026-08-05 11:00).
-    const t0 = Date.parse("2026-08-04T00:00:00.000Z");
-    internal.history = Array.from({ length: 12 }, (_, i) => ({ id: `f${i}`, finishedAt: new Date(t0 + i * 6 * 60 * 60_000).toISOString(), mapName: "de_dust2", dataSource: "faceit", won: 13, lost: 9 }));
+  test("get_faceit_season_matches: stored season starts, level resets, or about a season", async () => {
+    // FACEIT matches every 2 days, newest about now: level 4, one missing value (null), then a reset (0) 10 days ago and a new level.
+    const now = Date.now();
+    const day = 24 * 60 * 60_000;
+    const at = (daysAgo: number) => new Date(now - daysAgo * day).toISOString();
+    const ranks: (number | null)[] = [4, 4, 4, null, 4, 4, 0, 0, 0, 5, 5]; // 20 days ago … now
+    internal.history = ranks.map((rank, i) => ({ id: `f${i}`, finishedAt: at(20 - 2 * i), mapName: "de_dust2", dataSource: "faceit", won: 13, lost: 9, rank }));
     const store = await EloStore.open(":memory:");
     try {
+      // Nothing stored: the reset 8 days ago (f6, the first 0 after a level) starts the season; the lone null is no reset.
       const c = await connect("login", { faceit: store });
-      const stored = await call(c, "import_faceit_elo", { season_dates: [{ season: 9, start: "2026-08-05T11:00:00Z" }, { season: 8, start: "2026-04-22T11:00:00Z" }, { season: 10, start: "2026-12-09T12:00:00Z" }] });
-      assert.deepEqual(stored.season_dates.map((d: { number: number }) => d.number), [8, 9, 10]);
+      const detected = await call(c, "get_faceit_season_matches");
+      assert.deepEqual([detected.season_source, detected.from, detected.faceit_season, detected.hint], ["detected_reset", at(8), null, undefined]);
+      assert.deepEqual(detected.matches.map((m: { game_id: string }) => m.game_id), ["f10", "f9", "f8", "f7", "f6"]);
+      assert.deepEqual(detected.matches[0], { finished_at: at(0), map_name: "de_dust2", rank: 5, rank_change: null, result: "win", kills: 20, deaths: 15, leetify_rating: null, game_id: "f10" });
+      assert.equal(detected.matches.at(-1).rank, null);
+
+      // Stored starts: an older stored season loses to the newer reset, which is then the next season.
+      const stored = await call(c, "import_faceit_elo", { season_dates: [{ season: 9, start: at(130).slice(0, 10) }, { season: 8, start: at(250).slice(0, 10) }] });
+      assert.deepEqual(stored.season_dates.map((d: { number: number }) => d.number), [8, 9]);
       assert.match(await callError(c, "import_faceit_elo", { season_dates: [{ season: 11, start: "soon" }] }), /"soon" is not a date/);
-      const s9 = await call(c, "get_season_matches", { faceit_season: 9 });
-      assert.deepEqual([s9.faceit_season, s9.faceit_from, s9.faceit_to, s9.faceit_window], [9, "2026-08-05T11:00:00.000Z", "2026-12-09T11:59:59.999Z", "stored_faceit_season"]);
-      assert.deepEqual(s9.matches.map((m: { game_id: string }) => m.game_id), ["f11", "f10", "f9", "f8", "f7", "f6"]);
-      assert.deepEqual(s9.matches[0], { finished_at: "2026-08-06T18:00:00.000Z", mode: "faceit", map_name: "de_dust2", rank: 4, rank_change: null, result: "win", kills: 20, deaths: 15, leetify_rating: null, game_id: "f11" });
-      const s8 = await call(c, "get_season_matches", { faceit_season: 8, modes: ["faceit"] });
-      assert.equal(s8.total, 6); // a season runs until the next one starts
+      const next = await call(c, "get_faceit_season_matches");
+      assert.deepEqual([next.season_source, next.from, next.faceit_season], ["detected_reset", at(8), 10]);
+
+      // A stored start newer than the reset wins.
+      await call(c, "import_faceit_elo", { season_dates: [{ season: 10, start: at(3) }] });
+      const fresh = await call(c, "get_faceit_season_matches");
+      assert.deepEqual([fresh.season_source, fresh.from, fresh.faceit_season, fresh.hint, fresh.total], ["stored", at(3), 10, undefined, 2]);
     } finally {
-      internal.history = undefined;
       store.close();
+    }
+
+    // Neither a stored start nor a reset: about a season (120 days), with a hint; a stored season long over gets a hint too.
+    internal.history = [{ id: "g0", finishedAt: at(200), mapName: "de_dust2", dataSource: "faceit", won: 13, lost: 9 }, { id: "g1", finishedAt: at(30), mapName: "de_dust2", dataSource: "faceit", won: 13, lost: 9 }];
+    const empty = await EloStore.open(":memory:");
+    try {
+      const c = await connect("login", { faceit: empty });
+      const approx = await call(c, "get_faceit_season_matches");
+      assert.deepEqual([approx.season_source, approx.from.slice(0, 13), approx.total], ["approx", at(120).slice(0, 13), 1]);
+      assert.match(approx.hint, /No FACEIT season start is known/);
+      await call(c, "import_faceit_elo", { season_dates: [{ season: 1, start: at(400) }, { season: 2, start: at(300) }] });
+      const old = await call(c, "get_faceit_season_matches");
+      assert.deepEqual([old.season_source, old.faceit_season, old.total], ["stored", 2, 2]);
+      assert.match(old.hint, /started 300 days ago, longer than a FACEIT season usually lasts/);
+    } finally {
+      empty.close();
+      internal.history = undefined;
     }
   });
 

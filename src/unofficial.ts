@@ -1192,20 +1192,38 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     },
   );
 
+  /** One short line per match, for the season tools. */
+  function seasonLine(g: Json, mode: string) {
+    const st = g.playerStats?.[0] ?? {};
+    const r = st.dataSourceRanks;
+    const value = Number(r?.rankValue);
+    return {
+      finished_at: g.finishedAt as string,
+      map_name: g.mapName,
+      rank: value > 0 ? value : null,
+      rank_change: mode !== "faceit" && value > 0 && typeof r?.rankValueChange === "number" ? r.rankValueChange : null,
+      result: st.matchResult ?? null,
+      kills: st.totalKills ?? null,
+      deaths: st.totalDeaths ?? null,
+      leetify_rating: st.leetifyRating ?? null,
+      game_id: g.id,
+    };
+  }
+  const SEASON_LINE = "One short line per match, newest first: finished_at, map_name, rank, rank_change, result (win, loss or tie), kills, deaths, leetify_rating (raw: show ×100 with a sign), game_id (for get_match_details).";
+  const DAY = 24 * 60 * 60_000;
+
   tool(
-    "get_season_matches",
+    "get_premier_season_matches",
     "login",
     {
-      title: "Get season matches",
-      summary: "The matches of the current season in Premier and FACEIT (each with its own season dates), one short line each: date, mode, map, rank (CS Rating or FACEIT level), rank change, result, kills, deaths, Leetify Rating, game_id. Small enough for widgets and other clients that can only fetch without arguments.",
-      details: 'Works without any argument: the current season of each, Premier and FACEIT. Newest first. mode is premier, competitive, wingman or faceit (Premier games are Leetify\'s "matchmaking"). rank: Premier the CS Rating, Competitive/Wingman the skill group 1-18, FACEIT the level 1-10; null if the match brought no rank, as in placement matches at the start of a season (a Premier or FACEIT season resets the rank until enough matches are played). rank_change: Premier CS Rating won or lost, Competitive/Wingman skill groups up or down; null for FACEIT (Leetify has no Elo change per match). result is win, loss or tie. leetify_rating is raw (show ×100 with a sign). Premier, Competitive and Wingman follow the Premier season: it starts with the account\'s first match in it, as Leetify\'s season list has it ("from"), and runs until the next season\'s first match or now ("to"). FACEIT has seasons of its own, whose dates FACEIT\'s APIs do not give: they come from the season starts stored with import_faceit_elo (season_dates); a FACEIT season runs until the next one starts ("faceit_season", "faceit_from", "faceit_to", "faceit_window": "stored_faceit_season"). With none stored, FACEIT matches follow the Premier season ("faceit_season": null, "faceit_window": "premier_season"). For more fields or the whole history: get_all_matches.',
+      title: "Get Premier season matches",
+      summary: "The Premier matches of the current Premier season (or another one), one short line each: date, map, CS Rating, its change, result, kills, deaths, Leetify Rating, game_id. Small enough for widgets and other clients that can only fetch without arguments.",
+      details: `Works without any argument: the current season. ${SEASON_LINE} rank is the CS Rating after the match, rank_change the CS Rating won or lost; both null while placement matches at the start of a season give no rating. The season starts with the account's first match in it, as Leetify's season list has it ("from"), and runs until the next season's first match or now ("to"). For more fields or the whole history: get_all_matches.`,
       inputSchema: {
         season: z.number().int().min(1).optional().describe("Premier season number (default: the current one, the newest in Leetify's season list)."),
-        faceit_season: z.number().int().min(1).optional().describe("FACEIT season number (default: the current one), as stored with import_faceit_elo (season_dates)."),
-        modes: z.array(z.enum(["premier", "competitive", "wingman", "faceit"])).optional().describe('Only these modes (default: ["premier", "faceit"]).'),
       },
     },
-    async (a: { season?: number; faceit_season?: number; modes?: string[] }) => {
+    async (a: { season?: number }) => {
       const seasons: Json[] = ((await internal!.rankSummary(await steam64(undefined))).seasons ?? [])
         .filter((s: Json) => typeof s.number === "number" && s.earliestGameFinishedAt)
         .sort((x: Json, y: Json) => x.number - y.number);
@@ -1215,49 +1233,60 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       const from = seasons[i].earliestGameFinishedAt as string;
       const next = seasons[i + 1]?.earliestGameFinishedAt as string | undefined;
       const to = next ? new Date(new Date(next).getTime() - 1).toISOString() : new Date().toISOString();
-      const modes = a.modes?.length ? a.modes : ["premier", "faceit"];
-      const now = new Date().toISOString();
-      const dates = (ctx.faceit?.seasonDates() ?? []).filter((x) => x.start <= now);
-      const fi = a.faceit_season === undefined ? dates.length - 1 : dates.findIndex((x) => x.number === a.faceit_season);
-      if (a.faceit_season !== undefined && fi < 0) {
-        throw new LeetifyError(`No start stored for FACEIT season ${a.faceit_season}${dates.length ? ` (stored: ${dates.map((x) => x.number).join(", ")})` : ""}. Store it with import_faceit_elo (season_dates).`);
+      const { all } = await collectMatches({ from, to, data_sources: ["matchmaking"] });
+      const matches = all.map((g) => seasonLine(g, "premier"));
+      return { season: seasons[i].number, from, to, total: matches.length, matches };
+    },
+  );
+
+  tool(
+    "get_faceit_season_matches",
+    "login",
+    {
+      title: "Get FACEIT season matches",
+      summary: "The FACEIT matches of the current FACEIT season, one short line each: date, map, FACEIT level, result, kills, deaths, Leetify Rating, game_id. Small enough for widgets and other clients that can only fetch without arguments.",
+      details: `Works without any argument. ${SEASON_LINE} rank is the FACEIT level (1-10), null while placement matches at the start of a season give no level; rank_change is always null (Leetify has no Elo change per match). FACEIT's APIs give no season dates, so "from" is the newer of: the season start stored with import_faceit_elo (season_dates), and a level reset the server sees in the matches (the first match without a level, 0, after one with a level: the new season's first match). With neither, it is about the last season's length (the longest stored season, or 120 days) ("season_source": "stored", "detected_reset" or "approx"). "faceit_season" is the season number when known. "hint", when present, says the dates may be out of date and how to store them.`,
+      inputSchema: {},
+    },
+    async () => {
+      const now = new Date();
+      const stored = (ctx.faceit?.seasonDates() ?? []).filter((x) => x.start <= now.toISOString());
+      // A FACEIT season lasts about as long as the longest one stored, or about four months.
+      const lengths = stored.slice(1).map((x, i) => new Date(x.start).getTime() - new Date(stored[i].start).getTime());
+      const typical = lengths.length ? Math.max(...lengths) : 120 * DAY;
+      const { all } = await collectMatches({ data_sources: ["faceit"] });
+      const oldestFirst = [...all].reverse();
+      const level = (g: Json) => g.playerStats?.[0]?.dataSourceRanks?.rankValue;
+      // A reset: a match with level 0 right after one with a level (null is a missing value, not a reset).
+      let reset: string | null = null;
+      for (let k = 1; k < oldestFirst.length; k++) {
+        if (level(oldestFirst[k]) === 0 && Number(level(oldestFirst[k - 1])) > 0) reset = oldestFirst[k].finishedAt;
       }
-      const fs = fi >= 0 ? dates[fi] : null;
-      const faceitFrom = fs ? fs.start : from;
-      const faceitTo = fs ? (dates[fi + 1] ? new Date(new Date(dates[fi + 1].start).getTime() - 1).toISOString() : now) : to;
-      const wantFaceit = modes.includes("faceit");
-      const others = modes.some((m) => m !== "faceit");
-      const fetchFrom = [...(others ? [from] : []), ...(wantFaceit ? [faceitFrom] : [])].sort()[0];
-      const fetchTo = [...(others ? [to] : []), ...(wantFaceit ? [faceitTo] : [])].sort().at(-1)!;
-      const { all } = await collectMatches({ from: fetchFrom, to: fetchTo });
-      const matches = all.flatMap((g) => {
-        const st = g.playerStats?.[0] ?? {};
-        const r = st.dataSourceRanks;
-        const mode = g.dataSource === "faceit" ? "faceit" : g.dataSource === "matchmaking" ? "premier" : RANK_MODES[String(r?.rankType)];
-        if (!mode || !modes.includes(mode)) return [];
-        const [lo, hi] = mode === "faceit" ? [faceitFrom, faceitTo] : [from, to];
-        if (g.finishedAt < lo || g.finishedAt > hi) return [];
-        const value = Number(r?.rankValue);
-        return [{
-          finished_at: g.finishedAt,
-          mode,
-          map_name: g.mapName,
-          rank: value > 0 ? value : null,
-          rank_change: mode !== "faceit" && value > 0 && typeof r?.rankValueChange === "number" ? r.rankValueChange : null,
-          result: st.matchResult ?? null,
-          kills: st.totalKills ?? null,
-          deaths: st.totalDeaths ?? null,
-          leetify_rating: st.leetifyRating ?? null,
-          game_id: g.id,
-        }];
-      });
-      const by_mode: Record<string, number> = {};
-      for (const m of matches) by_mode[m.mode] = (by_mode[m.mode] ?? 0) + 1;
-      return {
-        season: seasons[i].number, from, to,
-        faceit_season: fs?.number ?? null, faceit_from: faceitFrom, faceit_to: faceitTo, faceit_window: fs ? "stored_faceit_season" : "premier_season",
-        total: matches.length, by_mode, matches,
-      };
+      const last = stored.at(-1);
+      let from: string;
+      let source: "stored" | "detected_reset" | "approx";
+      let season: number | null = null;
+      if (reset && (!last || reset > last.start)) {
+        from = reset;
+        source = "detected_reset";
+        season = last && new Date(reset).getTime() - new Date(last.start).getTime() < 2 * typical ? last.number + 1 : null;
+      } else if (last) {
+        from = last.start;
+        source = "stored";
+        season = last.number;
+      } else {
+        from = new Date(now.getTime() - typical).toISOString();
+        source = "approx";
+      }
+      const age = now.getTime() - new Date(from).getTime();
+      const hint =
+        source === "approx"
+          ? "No FACEIT season start is known: these are the matches of about the last season's length. Store the start with import_faceit_elo (season_dates)."
+          : age > typical
+            ? `This season started ${Math.round(age / DAY)} days ago, longer than a FACEIT season usually lasts: a newer season may have begun. Store its start with import_faceit_elo (season_dates).`
+            : undefined;
+      const matches = all.filter((g) => g.finishedAt >= from).map((g) => seasonLine(g, "faceit"));
+      return { faceit_season: season, from, to: now.toISOString(), season_source: source, ...(hint ? { hint } : {}), total: matches.length, matches };
     },
   );
 
