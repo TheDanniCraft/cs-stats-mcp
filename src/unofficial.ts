@@ -14,7 +14,6 @@ import { ROUND_GUIDE } from "./guide.js";
 import { LeetifyError, type PlayerId } from "./leetify.js";
 import { COMPUTED_NOTE } from "./stats.js";
 import { fail, handle, type ToolContext } from "./tools.js";
-import { FACEIT_SEASONS } from "./faceit.js";
 
 export interface Helpers {
   player: z.ZodOptional<z.ZodString>;
@@ -1199,10 +1198,10 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get season matches",
       summary: "The matches of the current season in Premier and FACEIT (each with its own season dates), one short line each: date, mode, map, rank (CS Rating or FACEIT level), rank change, result, kills, deaths, Leetify Rating, game_id. Small enough for widgets and other clients that can only fetch without arguments.",
-      details: 'Works without any argument: the current season of each, Premier and FACEIT. Newest first. mode is premier, competitive, wingman or faceit (Premier games are Leetify\'s "matchmaking"). rank: Premier the CS Rating, Competitive/Wingman the skill group 1-18, FACEIT the level 1-10; null if the match brought no rank, as in placement matches at the start of a season (a Premier or FACEIT season resets the rank until enough matches are played). rank_change: Premier CS Rating won or lost, Competitive/Wingman skill groups up or down; null for FACEIT (Leetify has no Elo change per match). result is win, loss or tie. leetify_rating is raw (show ×100 with a sign). Premier, Competitive and Wingman follow the Premier season: it starts with the account\'s first match in it, as Leetify\'s season list has it ("from"), and runs until the next season\'s first match or now ("to"). FACEIT has seasons of its own, with the dates faceit.com uses ("faceit_season", "faceit_from", "faceit_to"). For more fields or the whole history: get_all_matches.',
+      details: 'Works without any argument: the current season of each, Premier and FACEIT. Newest first. mode is premier, competitive, wingman or faceit (Premier games are Leetify\'s "matchmaking"). rank: Premier the CS Rating, Competitive/Wingman the skill group 1-18, FACEIT the level 1-10; null if the match brought no rank, as in placement matches at the start of a season (a Premier or FACEIT season resets the rank until enough matches are played). rank_change: Premier CS Rating won or lost, Competitive/Wingman skill groups up or down; null for FACEIT (Leetify has no Elo change per match). result is win, loss or tie. leetify_rating is raw (show ×100 with a sign). Premier, Competitive and Wingman follow the Premier season: it starts with the account\'s first match in it, as Leetify\'s season list has it ("from"), and runs until the next season\'s first match or now ("to"). FACEIT has seasons of its own, whose dates FACEIT\'s APIs do not give: they come from the season starts stored with import_faceit_elo (season_dates); a FACEIT season runs until the next one starts ("faceit_season", "faceit_from", "faceit_to", "faceit_window": "stored_faceit_season"). With none stored, FACEIT matches follow the Premier season ("faceit_season": null, "faceit_window": "premier_season"). For more fields or the whole history: get_all_matches.',
       inputSchema: {
         season: z.number().int().min(1).optional().describe("Premier season number (default: the current one, the newest in Leetify's season list)."),
-        faceit_season: z.number().int().min(1).optional().describe(`FACEIT season number (default: the current one; known: ${FACEIT_SEASONS.map((x) => x.number).join(", ")}).`),
+        faceit_season: z.number().int().min(1).optional().describe("FACEIT season number (default: the current one), as stored with import_faceit_elo (season_dates)."),
         modes: z.array(z.enum(["premier", "competitive", "wingman", "faceit"])).optional().describe('Only these modes (default: ["premier", "faceit"]).'),
       },
     },
@@ -1218,10 +1217,14 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       const to = next ? new Date(new Date(next).getTime() - 1).toISOString() : new Date().toISOString();
       const modes = a.modes?.length ? a.modes : ["premier", "faceit"];
       const now = new Date().toISOString();
-      const fs = a.faceit_season === undefined ? FACEIT_SEASONS.filter((x) => x.start <= now).at(-1) : FACEIT_SEASONS.find((x) => x.number === a.faceit_season);
-      if (!fs) throw new LeetifyError(`No FACEIT season ${a.faceit_season}. Known: ${FACEIT_SEASONS.map((x) => x.number).join(", ")}.`);
-      const faceitFrom = fs.start;
-      const faceitTo = fs.end && fs.end < now ? fs.end : now;
+      const dates = (ctx.faceit?.seasonDates() ?? []).filter((x) => x.start <= now);
+      const fi = a.faceit_season === undefined ? dates.length - 1 : dates.findIndex((x) => x.number === a.faceit_season);
+      if (a.faceit_season !== undefined && fi < 0) {
+        throw new LeetifyError(`No start stored for FACEIT season ${a.faceit_season}${dates.length ? ` (stored: ${dates.map((x) => x.number).join(", ")})` : ""}. Store it with import_faceit_elo (season_dates).`);
+      }
+      const fs = fi >= 0 ? dates[fi] : null;
+      const faceitFrom = fs ? fs.start : from;
+      const faceitTo = fs ? (dates[fi + 1] ? new Date(new Date(dates[fi + 1].start).getTime() - 1).toISOString() : now) : to;
       const wantFaceit = modes.includes("faceit");
       const others = modes.some((m) => m !== "faceit");
       const fetchFrom = [...(others ? [from] : []), ...(wantFaceit ? [faceitFrom] : [])].sort()[0];
@@ -1252,7 +1255,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       for (const m of matches) by_mode[m.mode] = (by_mode[m.mode] ?? 0) + 1;
       return {
         season: seasons[i].number, from, to,
-        faceit_season: fs.number, faceit_from: faceitFrom, faceit_to: faceitTo,
+        faceit_season: fs?.number ?? null, faceit_from: faceitFrom, faceit_to: faceitTo, faceit_window: fs ? "stored_faceit_season" : "premier_season",
         total: matches.length, by_mode, matches,
       };
     },

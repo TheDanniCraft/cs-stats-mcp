@@ -31,6 +31,8 @@ export interface Account { faceit_id: string | null; nickname: string | null }
 export interface Season { season_id: string; data: Json; imported_at: string }
 export interface MatchElo { match_id: string; elo: number; elo_delta: number | null; played_at: string | null; imported_at: string }
 export interface Snapshot { at: string; elo: number; level: number | null }
+/** When a FACEIT season started (FACEIT-wide, not per player); it runs until the next one starts. */
+export interface SeasonDate { number: number; start: string }
 
 /** One SQLite file; rows are per player (Steam64 ID). */
 export class EloStore {
@@ -44,6 +46,7 @@ export class EloStore {
       CREATE TABLE IF NOT EXISTS elo_snapshots (steam64 TEXT NOT NULL, at TEXT NOT NULL, elo INTEGER NOT NULL, level INTEGER);
       CREATE INDEX IF NOT EXISTS elo_snapshots_player ON elo_snapshots (steam64, at);
       CREATE TABLE IF NOT EXISTS faceit_poll (steam64 TEXT PRIMARY KEY, at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS faceit_season_dates (number INTEGER PRIMARY KEY, start TEXT NOT NULL, imported_at TEXT NOT NULL);
     `);
   }
 
@@ -108,6 +111,16 @@ export class EloStore {
       .prepare("INSERT INTO faceit_poll (steam64, at) VALUES (?, ?) ON CONFLICT (steam64) DO UPDATE SET at = excluded.at WHERE faceit_poll.at <= ?")
       .run(steam64, now.toISOString(), new Date(now.getTime() - everyMs).toISOString()) as { changes?: number | bigint };
     return Number(r.changes ?? 0) > 0;
+  }
+
+  putSeasonDates(dates: SeasonDate[], now: string) {
+    const st = this.db.prepare("INSERT INTO faceit_season_dates (number, start, imported_at) VALUES (?, ?, ?) ON CONFLICT (number) DO UPDATE SET start = excluded.start, imported_at = excluded.imported_at");
+    for (const d of dates) st.run(d.number, d.start, now);
+  }
+
+  /** The stored FACEIT season starts, oldest first. */
+  seasonDates(): SeasonDate[] {
+    return this.db.prepare("SELECT number, start FROM faceit_season_dates ORDER BY start").all() as unknown as SeasonDate[];
   }
 
   seasons(steam64: string): Season[] {
@@ -255,17 +268,31 @@ export function registerFaceitTools(server: McpServer, f: FaceitContext | undefi
     {
       title: "Import FACEIT Elo",
       description:
-        "Stores the user's own FACEIT Elo per season (highest, start, end) or per match, which FACEIT only shows on faceit.com to a logged-in browser. Works for \"me\" only (the configured player, or the one set with set_context). Call it without data first: it answers with the next link the user opens in their browser (first, if their FACEIT account ID is not known yet, a page that gives it; then the page with their Elo per season). If it asks for the FACEIT nickname, ask the user for it (the name shown on their faceit.com profile, not their Steam name: the two often differ (FACEIT nicknames are at most 12 characters, for example)) and call it again with nickname. Then call it again with the page's whole JSON output as data, exactly as the user pasted it, and follow its answer. Importing again updates what is stored. Read it back with get_faceit_elo_history.",
+        "Stores the user's own FACEIT Elo per season (highest, start, end) or per match, which FACEIT only shows on faceit.com to a logged-in browser. Works for \"me\" only (the configured player, or the one set with set_context). Call it without data first: it answers with the next link the user opens in their browser (first, if their FACEIT account ID is not known yet, a page that gives it; then the page with their Elo per season). If it asks for the FACEIT nickname, ask the user for it (the name shown on their faceit.com profile, not their Steam name: the two often differ (FACEIT nicknames are at most 12 characters, for example)) and call it again with nickname. Then call it again with the page's whole JSON output as data, exactly as the user pasted it, and follow its answer. Importing again updates what is stored. Read it back with get_faceit_elo_history. With season_dates it stores when FACEIT seasons started (FACEIT's APIs have no season dates), which get_season_matches uses.",
       inputSchema: {
         data: z
           .union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())])
           .optional()
           .describe("The JSON the user copied from the faceit.com link, unchanged. Omit to get the link and the steps."),
+        season_dates: z
+          .array(z.object({ season: z.number().int().min(1), start: z.string().describe('When the season started, e.g. "2026-12-09" or "2026-12-09T12:00:00Z".') }))
+          .optional()
+          .describe("When FACEIT seasons started, as the user tells you (FACEIT's APIs have no season dates). Stored for all players; get_season_matches uses them for FACEIT. A season runs until the next one starts."),
         nickname: z.string().optional().describe("The user's FACEIT nickname, when the tool asks for it (Leetify does not know it) or to correct it: the name shown on their faceit.com profile, not their Steam name: the two often differ (FACEIT nicknames are at most 12 characters, for example)."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    run(async (f, { data, nickname }) => {
+    run(async (f, { data, nickname, season_dates }) => {
+      if (season_dates?.length) {
+        const dates: SeasonDate[] = [];
+        for (const d of season_dates) {
+          const t = new Date(/T/.test(d.start) ? d.start : `${d.start}T00:00:00.000Z`);
+          if (Number.isNaN(t.getTime())) return error(`"${d.start}" is not a date (season ${d.season}). Nothing was stored.`);
+          dates.push({ number: d.season, start: t.toISOString() });
+        }
+        f.store.putSeasonDates(dates, (f.now?.() ?? new Date()).toISOString());
+        if (data === undefined && !nickname) return text({ stored: "season_dates", season_dates: f.store.seasonDates() });
+      }
       const { steam64, now, account } = await me(f);
       const stamp = (f.now?.() ?? new Date()).toISOString();
       const given = typeof nickname === "string" && nickname.trim() ? nickname.trim() : null;
@@ -371,13 +398,3 @@ export function registerFaceitTools(server: McpServer, f: FaceitContext | undefi
     }),
   );
 }
-
-/**
- * FACEIT's CS2 seasons with their dates, as faceit.com's own web app has them built in (FACEIT's APIs give
- * no season dates). A season runs until the next one starts; the newest has no end yet. Add new seasons here.
- */
-export const FACEIT_SEASONS: { number: number; start: string; end?: string }[] = [
-  { number: 8, start: "2026-04-22T11:00:00.000Z", end: "2026-08-04T11:00:00.000Z" },
-  { number: 9, start: "2026-08-05T11:00:00.000Z", end: "2026-12-08T16:00:00.000Z" },
-  { number: 10, start: "2026-12-09T12:00:00.000Z" },
-];

@@ -10,7 +10,7 @@ import { registerTools, type ToolContext } from "../src/tools.js";
 import { startFakeApi, type FakeApi } from "./fake-api.js";
 import { CLUB, startFakeInternal, TOKEN, type FakeInternal } from "./fake-internal.js";
 import { ME, OTHER } from "./fixtures.js";
-import { FACEIT_SEASONS } from "../src/faceit.js";
+import { EloStore } from "../src/faceit.js";
 
 let api: FakeApi;
 let internal: FakeInternal;
@@ -452,35 +452,40 @@ describe("unofficial, with login", () => {
       const season = await call(c, "get_season_matches");
       assert.equal(season.season, 5);
       assert.equal(season.from, "2025-07-15T00:00:00.000Z");
-      assert.deepEqual(season.by_mode, { premier: 91 });
-      assert.equal(season.total, 91);
+      assert.deepEqual(season.by_mode, { premier: 91, faceit: 34 });
+      assert.equal(season.total, 125);
       assert.deepEqual(season.matches[0], { finished_at: all.matches[0].finished_at, mode: "premier", map_name: "de_mirage", rank: 13000, rank_change: 50, result: "tie", kills: 20, deaths: 15, leetify_rating: null, game_id: "h399" });
       const s4 = await call(c, "get_season_matches", { season: 4, modes: ["wingman"] });
       assert.equal(s4.to, "2025-07-14T23:59:59.999Z");
       assert.deepEqual(s4.by_mode, { wingman: 26 });
       assert.match(await callError(c, "get_season_matches", { season: 9 }), /No season 9\. Seasons: 4, 5\./);
-      // FACEIT has seasons of its own (faceit.com's dates): the fake matches of 2025 lie before season 8.
-      assert.equal(season.faceit_season, FACEIT_SEASONS.filter((x) => x.start <= new Date().toISOString()).at(-1)!.number);
-      assert.match(await callError(c, "get_season_matches", { faceit_season: 99 }), /No FACEIT season 99/);
+      // No FACEIT season dates stored (no FACEIT_ELO_DB here): FACEIT follows the Premier season.
+      assert.deepEqual([season.faceit_season, season.faceit_window, season.faceit_from], [null, "premier_season", season.from]);
+      assert.match(await callError(c, "get_season_matches", { faceit_season: 9 }), /No start stored for FACEIT season 9\. Store it with import_faceit_elo/);
     } finally {
       internal.history = undefined;
     }
   });
 
-  test("get_season_matches: FACEIT matches follow FACEIT's own season dates", async () => {
+  test("get_season_matches: FACEIT matches follow the FACEIT season starts stored with import_faceit_elo", async () => {
     // One FACEIT match every 6 hours around the change from FACEIT season 8 to 9 (2026-08-05 11:00).
     const t0 = Date.parse("2026-08-04T00:00:00.000Z");
     internal.history = Array.from({ length: 12 }, (_, i) => ({ id: `f${i}`, finishedAt: new Date(t0 + i * 6 * 60 * 60_000).toISOString(), mapName: "de_dust2", dataSource: "faceit", won: 13, lost: 9 }));
+    const store = await EloStore.open(":memory:");
     try {
-      const c = await connect("login");
+      const c = await connect("login", { faceit: store });
+      const stored = await call(c, "import_faceit_elo", { season_dates: [{ season: 9, start: "2026-08-05T11:00:00Z" }, { season: 8, start: "2026-04-22T11:00:00Z" }, { season: 10, start: "2026-12-09T12:00:00Z" }] });
+      assert.deepEqual(stored.season_dates.map((d: { number: number }) => d.number), [8, 9, 10]);
+      assert.match(await callError(c, "import_faceit_elo", { season_dates: [{ season: 11, start: "soon" }] }), /"soon" is not a date/);
       const s9 = await call(c, "get_season_matches", { faceit_season: 9 });
-      assert.deepEqual([s9.faceit_season, s9.faceit_from, s9.faceit_to], [9, "2026-08-05T11:00:00.000Z", "2026-12-08T16:00:00.000Z"]);
+      assert.deepEqual([s9.faceit_season, s9.faceit_from, s9.faceit_to, s9.faceit_window], [9, "2026-08-05T11:00:00.000Z", "2026-12-09T11:59:59.999Z", "stored_faceit_season"]);
       assert.deepEqual(s9.matches.map((m: { game_id: string }) => m.game_id), ["f11", "f10", "f9", "f8", "f7", "f6"]);
       assert.deepEqual(s9.matches[0], { finished_at: "2026-08-06T18:00:00.000Z", mode: "faceit", map_name: "de_dust2", rank: 4, rank_change: null, result: "win", kills: 20, deaths: 15, leetify_rating: null, game_id: "f11" });
       const s8 = await call(c, "get_season_matches", { faceit_season: 8, modes: ["faceit"] });
-      assert.equal(s8.total, 2); // f0, f1: season 8 ends 2026-08-04 11:00, the day until season 9 belongs to none
+      assert.equal(s8.total, 6); // a season runs until the next one starts
     } finally {
       internal.history = undefined;
+      store.close();
     }
   });
 
