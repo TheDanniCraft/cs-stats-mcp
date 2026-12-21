@@ -179,7 +179,7 @@ export async function startFakeInternal(): Promise<FakeInternal> {
     }
     if (p === `/profile/${ME}/map-stats/recent`) return send(200, { countedGames: 100, maps: [{ mapName: "de_nuke", matchesPlayed: 15, winRate: 0.5333, leetifyRating: -0.0056, ctLeetifyRating: 0.014, tLeetifyRating: -0.026 }] });
     if (p === `/profile/${ME}/rank-summary`) {
-      return send(200, { seasons: [{ number: 5, isCs2: true, matchesPlayed: 150, winRate: 0.43, kdRatio: 0.92, ranks: [{ dataSource: "matchmaking", mapName: null, min: 4316, max: 14999 }, { dataSource: "matchmaking_competitive", mapName: "de_cbble", min: 0, max: 0 }] }] });
+      return send(200, { seasons: [{ number: 5, isCs2: true, earliestGameFinishedAt: "2025-07-15T00:00:00.000Z", matchesPlayed: 150, winRate: 0.43, kdRatio: 0.92, ranks: [{ dataSource: "matchmaking", mapName: null, min: 4316, max: 14999 }, { dataSource: "matchmaking_competitive", mapName: "de_cbble", min: 0, max: 0 }] }, { number: 4, isCs2: true, earliestGameFinishedAt: "2025-01-01T00:00:00.000Z", matchesPlayed: 261, winRate: 0.5, kdRatio: 1, ranks: [] }] });
     }
     if (p === `/profile/${ME}/rank-history/last3Months/daily` && url.searchParams.get("tz")) {
       return send(200, { chartLabels: ["2026-W01", "2026-W02"], interval: "weekly", matchesPlayed: [{ dataSource: "matchmaking", values: [3] }], maxRank: [{ dataSource: "matchmaking", values: [11380, 0] }] });

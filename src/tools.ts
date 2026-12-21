@@ -27,6 +27,8 @@ export interface ToolContext {
   internal?: InternalClient;
   /** FACEIT Elo tracking of the configured player; only set when FACEIT_ELO_DB is configured. */
   faceit?: EloStore;
+  /** Start of the current FACEIT season (FACEIT_SEASON_START), for get_season_matches. */
+  faceitSeasonStart?: string;
 }
 
 export type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };

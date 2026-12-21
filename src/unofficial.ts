@@ -1193,6 +1193,68 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
   );
 
   tool(
+    "get_season_matches",
+    "login",
+    {
+      title: "Get season matches",
+      summary: "The matches of the current season in Premier and FACEIT (each with its own season), one short line each: date, mode, map, rank (CS Rating or FACEIT level), rank change, result, kills, deaths, Leetify Rating, game_id. Small enough for widgets and other clients that can only fetch without arguments.",
+      details: 'Works without any argument: the current season, Premier and FACEIT. Newest first. mode is premier, competitive, wingman or faceit (Premier games are Leetify\'s "matchmaking"). rank: Premier the CS Rating, Competitive/Wingman the skill group 1-18, FACEIT the level 1-10; null if the match has none (e.g. Premier placement matches). rank_change: Premier CS Rating won or lost, Competitive/Wingman skill groups up or down; null for FACEIT (Leetify has no Elo change per match). result is win, loss or tie. leetify_rating is raw (show ×100 with a sign). Premier, Competitive and Wingman follow the Premier season: it starts with the account\'s first match in it, as Leetify\'s season list has it ("from"), and runs until the next season\'s first match or now ("to"). FACEIT has seasons of its own, whose dates neither FACEIT\'s API nor Leetify give: for the current season FACEIT matches start at the server\'s FACEIT_SEASON_START ("faceit_from" to "faceit_to", "faceit_window": "FACEIT_SEASON_START"); without it, or for an older Premier season, FACEIT uses the Premier season\'s dates ("faceit_window": "premier_season"). For more fields or the whole history: get_all_matches.',
+      inputSchema: {
+        season: z.number().int().min(1).optional().describe("Premier season number (default: the current one, the newest in Leetify's season list)."),
+        modes: z.array(z.enum(["premier", "competitive", "wingman", "faceit"])).optional().describe('Only these modes (default: ["premier", "faceit"]).'),
+      },
+    },
+    async (a: { season?: number; modes?: string[] }) => {
+      const seasons: Json[] = ((await internal!.rankSummary(await steam64(undefined))).seasons ?? [])
+        .filter((s: Json) => typeof s.number === "number" && s.earliestGameFinishedAt)
+        .sort((x: Json, y: Json) => x.number - y.number);
+      if (!seasons.length) throw new LeetifyError("Leetify lists no Premier season for this account.");
+      const i = a.season === undefined ? seasons.length - 1 : seasons.findIndex((s) => s.number === a.season);
+      if (i < 0) throw new LeetifyError(`No season ${a.season}. Seasons: ${seasons.map((s) => s.number).join(", ")}.`);
+      const from = seasons[i].earliestGameFinishedAt as string;
+      const next = seasons[i + 1]?.earliestGameFinishedAt as string | undefined;
+      const to = next ? new Date(new Date(next).getTime() - 1).toISOString() : new Date().toISOString();
+      const modes = a.modes?.length ? a.modes : ["premier", "faceit"];
+      const ownFaceit = a.season === undefined && !!ctx.faceitSeasonStart;
+      const faceitFrom = ownFaceit ? ctx.faceitSeasonStart! : from;
+      const faceitTo = ownFaceit ? new Date().toISOString() : to;
+      const wantFaceit = modes.includes("faceit");
+      const others = modes.some((m) => m !== "faceit");
+      const fetchFrom = [...(others ? [from] : []), ...(wantFaceit ? [faceitFrom] : [])].sort()[0];
+      const fetchTo = [...(others ? [to] : []), ...(wantFaceit ? [faceitTo] : [])].sort().at(-1)!;
+      const { all } = await collectMatches({ from: fetchFrom, to: fetchTo });
+      const matches = all.flatMap((g) => {
+        const st = g.playerStats?.[0] ?? {};
+        const r = st.dataSourceRanks;
+        const mode = g.dataSource === "faceit" ? "faceit" : g.dataSource === "matchmaking" ? "premier" : RANK_MODES[String(r?.rankType)];
+        if (!mode || !modes.includes(mode)) return [];
+        const [lo, hi] = mode === "faceit" ? [faceitFrom, faceitTo] : [from, to];
+        if (g.finishedAt < lo || g.finishedAt > hi) return [];
+        const value = Number(r?.rankValue);
+        return [{
+          finished_at: g.finishedAt,
+          mode,
+          map_name: g.mapName,
+          rank: value > 0 ? value : null,
+          rank_change: mode !== "faceit" && value > 0 && typeof r?.rankValueChange === "number" ? r.rankValueChange : null,
+          result: st.matchResult ?? null,
+          kills: st.totalKills ?? null,
+          deaths: st.totalDeaths ?? null,
+          leetify_rating: st.leetifyRating ?? null,
+          game_id: g.id,
+        }];
+      });
+      const by_mode: Record<string, number> = {};
+      for (const m of matches) by_mode[m.mode] = (by_mode[m.mode] ?? 0) + 1;
+      return {
+        season: seasons[i].number, from, to,
+        faceit_from: faceitFrom, faceit_to: faceitTo, faceit_window: ownFaceit ? "FACEIT_SEASON_START" : "premier_season",
+        total: matches.length, by_mode, matches,
+      };
+    },
+  );
+
+  tool(
     "get_weapon_stats",
     "login",
     {

@@ -57,7 +57,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_round_recap", "get_match_rating_breakdown", "get_match_duels"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
-  "get_spray_control", "get_period_comparison", "get_all_matches", "get_rank_progression", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
+  "get_spray_control", "get_period_comparison", "get_all_matches", "get_rank_progression", "get_season_matches", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
   "get_head_to_head", "get_match_vs_average", "get_achievements", "get_duel_trends", "get_gear", "get_match_replay", "get_sessions",
 ];
 
@@ -446,6 +446,26 @@ describe("unofficial, with login", () => {
       const withId = await call(c, "get_rank_progression", { format: "table", fields: ["game_id", "rank"], limit: 1 });
       assert.deepEqual(withId.matches, { columns: ["game_id", "rank"], rows: [["h399", 13000]] });
       assert.equal(faceitOnly.matches.rows.length, 3);
+
+      // The current season, Premier and FACEIT, one short line per match: small, without arguments.
+      const season = await call(c, "get_season_matches");
+      assert.equal(season.season, 5);
+      assert.equal(season.from, "2025-07-15T00:00:00.000Z");
+      assert.deepEqual(season.by_mode, { premier: 91, faceit: 34 });
+      assert.equal(season.total, 125);
+      assert.deepEqual(season.matches[0], { finished_at: all.matches[0].finished_at, mode: "premier", map_name: "de_mirage", rank: 13000, rank_change: 50, result: "tie", kills: 20, deaths: 15, leetify_rating: null, game_id: "h399" });
+      assert.deepEqual(season.matches.find((m: { mode: string }) => m.mode === "faceit").rank_change, null);
+      const s4 = await call(c, "get_season_matches", { season: 4, modes: ["wingman"] });
+      assert.equal(s4.to, "2025-07-14T23:59:59.999Z");
+      assert.deepEqual(s4.by_mode, { wingman: 26 });
+      assert.match(await callError(c, "get_season_matches", { season: 9 }), /No season 9\. Seasons: 4, 5\./);
+      assert.equal(season.faceit_window, "premier_season");
+      // FACEIT has its own seasons: FACEIT_SEASON_START moves only the FACEIT window.
+      const own = await call(await connect("login", { faceitSeasonStart: "2025-06-20T00:00:00.000Z" }), "get_season_matches");
+      assert.equal(own.faceit_window, "FACEIT_SEASON_START");
+      assert.equal(own.faceit_from, "2025-06-20T00:00:00.000Z");
+      assert.deepEqual(own.by_mode, { premier: 91, faceit: 72 });
+      assert.ok(own.matches.every((m: { mode: string; finished_at: string }) => m.mode === "faceit" ? m.finished_at >= "2025-06-20" : m.finished_at >= "2025-07-15"));
     } finally {
       internal.history = undefined;
     }
