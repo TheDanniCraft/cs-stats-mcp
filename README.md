@@ -209,7 +209,7 @@ All stats tools below take the app's filters: `side` (CT/T), `economy` (pistol, 
 | `get_achievements` | Your Leetify achievement collection (~60 types: aces, 1vX wins, ninja defuses, god flashes, win streaks…), best one per type with its tier and how often you got each tier. |
 | `search_players` | Find players by name, as in the app's search bar. |
 | `get_account_match_history` | The app's match list (about 120 matches) with rank changes and HLTV rating. |
-| `get_all_matches` | Every match of your account, back to the first one: date, platform, map, score, result, optionally Leetify's aim and utility values per match; paged (`offset`, `limit`), filtered by date, platform and map. The server collects it from Leetify month by month, so the first call over the whole history takes a while. |
+| `get_all_matches` | Every match of your account, back to the first one: date, platform, map, score, result, optionally Leetify's aim and utility values per match; works without arguments (then: all matches), or paged (`offset`, `limit`) and filtered by date, platform and map. The server collects it from Leetify month by month, so the first call over the whole history takes a while; past months are kept in memory. |
 | `get_sessions` | Your play sessions (matches played back to back): duration, wins/losses, the matches, and the rank change and rating of everyone in the session. |
 
 Looking at other players' filtered stats is a Leetify Pro feature ("spectating") and isn't supported.

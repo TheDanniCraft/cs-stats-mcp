@@ -1031,8 +1031,19 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
   // Leetify lists at most about 130 matches per period, newest first: walk the history in
   // windows and split a window that comes back that full.
   const WINDOW_FULL = 100;
-  const MONTH_MS = 31 * 24 * 60 * 60_000;
   const NO_PREVIOUS = { start: "2012-01-01T00:00:00.000Z", end: "2012-01-01T00:00:01.000Z" }; // keeps the unused second period empty
+  // Months that are over don't change: keep their matches for the life of the process.
+  const pastWindows = new Map<string, Promise<Json[]>>();
+  function windowMatches(start: Date, end: Date, dataSources: string[] | undefined): Promise<Json[]> {
+    if (end.getTime() > Date.now() - 2 * 24 * 60 * 60_000) return matchesBetween(start, end, dataSources);
+    const key = `${start.toISOString()}|${end.toISOString()}|${dataSources?.join(",") ?? ""}`;
+    let hit = pastWindows.get(key);
+    if (!hit) {
+      hit = matchesBetween(start, end, dataSources).catch((e) => (pastWindows.delete(key), Promise.reject(e)));
+      pastWindows.set(key, hit);
+    }
+    return hit;
+  }
   async function matchesBetween(start: Date, end: Date, dataSources: string[] | undefined, depth = 0): Promise<Json[]> {
     const filters: Json = { isPeriodSetManually: true, currentPeriod: { start: start.toISOString(), end: end.toISOString() }, previousPeriod: NO_PREVIOUS };
     if (dataSources?.length) filters.dataSources = dataSources;
@@ -1049,14 +1060,14 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
     {
       title: "Get all matches",
       summary: "Every match of the Leetify account, back to its first one (not only the last 100 or 120): date, platform, map, rounds won and lost, result, and per match Leetify's aim and utility values (aim rating, KAST, Time to Damage, crosshair placement, accuracies, flashes, HE damage…).",
-      details: `The server collects the list from Leetify month by month, so the first call over the whole history takes a while (one request per month played). Newest first; "total" counts all matches found for the filters, "matches" holds the page asked for (offset, limit). "by_data_source" counts them per platform. "score" is [rounds won, rounds lost] from the player's side and "result" win/loss/tie, both from the player's rounds per side. Kills, deaths, ADR and rank changes are not in this list: get_match_details (by game_id) has them for any match. ${INTERNAL_UNITS}`,
+      details: `Works without any argument: then it lists every match of the account. The server collects the list from Leetify month by month, so the first call over the whole history takes a while (one request per month played); months that are over are kept, so later calls are quick. Newest first; "total" counts all matches found for the filters, "matches" holds them all, or the page asked for (offset, limit). "by_data_source" counts them per platform. "score" is [rounds won, rounds lost] from the player's side and "result" win/loss/tie, both from the player's rounds per side. Kills, deaths, ADR and rank changes are not in this list: get_match_details (by game_id) has them for any match. ${INTERNAL_UNITS}`,
       inputSchema: {
         from: dateArg("Only matches from this date on (default: the account's first match)"),
         to: dateArg("Only matches up to this date (default: today)"),
         data_sources: many('Only these platforms, e.g. ["matchmaking"] (Premier), ["faceit"], ["matchmaking_competitive"].'),
         map: z.string().optional().describe('Only this map, e.g. "de_mirage" or "mirage".'),
         offset: z.number().int().min(0).optional().describe("Skip this many of the newest matches (default 0)."),
-        limit: z.number().int().min(1).max(500).optional().describe("How many matches to list (default 100, at most 500)."),
+        limit: z.number().int().min(1).optional().describe("How many matches to list (default: all)."),
         stats: z.boolean().optional().describe("Add Leetify's per-match aim and utility values to each match (default false: date, platform, map, score and result only)."),
       },
     },
@@ -1072,11 +1083,16 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       if (!(start < end)) throw new LeetifyError("from must be before to.");
       const sources = a.data_sources?.map((d) => d.trim().toLowerCase());
       // Month windows, a few at a time.
+      // Calendar months (UTC), so a later call asks for the same windows and finds the past ones kept.
       const windows: [Date, Date][] = [];
-      for (let s = start.getTime(); s < end.getTime(); s += MONTH_MS) windows.push([new Date(s), new Date(Math.min(s + MONTH_MS, end.getTime()))]);
+      for (let s = start; s < end; ) {
+        const next = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + 1, 1));
+        windows.push([s, next < end ? new Date(next.getTime() - 1) : end]);
+        s = next;
+      }
       const found: Json[] = [];
-      for (let i = 0; i < windows.length; i += 4) {
-        const parts = await Promise.all(windows.slice(i, i + 4).map(([s, e]) => matchesBetween(s, e, sources)));
+      for (let i = 0; i < windows.length; i += 6) {
+        const parts = await Promise.all(windows.slice(i, i + 6).map(([s, e]) => windowMatches(s, e, sources)));
         for (const p of parts) found.push(...p);
       }
       const wantMap = a.map?.trim().toLowerCase();
@@ -1088,7 +1104,7 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
       const by_data_source: Record<string, number> = {};
       for (const g of all) by_data_source[g.dataSource] = (by_data_source[g.dataSource] ?? 0) + 1;
       const offset = a.offset ?? 0;
-      const limit = a.limit ?? 100;
+      const limit = a.limit ?? all.length;
       return {
         from: start.toISOString(),
         to: end.toISOString(),

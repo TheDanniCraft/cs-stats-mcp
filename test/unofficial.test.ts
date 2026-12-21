@@ -390,7 +390,7 @@ describe("unofficial, with login", () => {
     }));
     try {
       const c = await connect("login");
-      const all = await call(c, "get_all_matches", { from: "2025-05-01", limit: 500 });
+      const all = await call(c, "get_all_matches"); // no arguments: everything, from the account's first match
       assert.equal(all.total, 400);
       assert.equal(all.matches.length, 400);
       assert.equal(all.matches[0].game_id, "h399");
@@ -400,6 +400,12 @@ describe("unofficial, with login", () => {
       assert.equal(all.matches[399].result, "tie");
       assert.equal(all.matches[1].result, "win");
       assert.equal(all.matches[0].stats, undefined);
+
+      // Months that are over are kept: a second call only asks again for the current month.
+      const periodCalls = () => internal.requests.filter((r) => r.path.startsWith("/api/v2/aim/by-periods")).length;
+      const before = periodCalls();
+      assert.equal((await call(c, "get_all_matches")).total, 400);
+      assert.equal(periodCalls() - before, 1);
 
       const page = await call(c, "get_all_matches", { from: "2025-05-01", offset: 10, limit: 5, stats: true });
       assert.deepEqual(page.matches.map((m: { game_id: string }) => m.game_id), ["h389", "h388", "h387", "h386", "h385"]);
