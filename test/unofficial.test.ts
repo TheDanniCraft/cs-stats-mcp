@@ -390,7 +390,14 @@ describe("unofficial, with login", () => {
     }));
     try {
       const c = await connect("login");
+      const lineCalls = () => internal.requests.filter((r) => r.path.startsWith("/api/games/list-by-ids")).length;
+      const linesBefore = lineCalls();
       const all = await call(c, "get_all_matches"); // no arguments: everything, from the account's first match
+      assert.equal(lineCalls() - linesBefore, 4, "match lines in batches of 100");
+      assert.equal(all.matches[0].matchResult, "win");
+      assert.equal(all.matches[0].dataSourceRanks.rankValueChange, -80);
+      assert.equal(typeof all.matches[0].hltvRating, "number");
+      assert.equal(all.note, undefined);
       assert.equal(all.total, 400);
       assert.equal(all.matches.length, 400);
       assert.equal(all.matches[0].game_id, "h399");
@@ -399,18 +406,20 @@ describe("unofficial, with login", () => {
       assert.deepEqual(all.matches[399].score, [13, 13]);
       assert.equal(all.matches[399].result, "tie");
       assert.equal(all.matches[1].result, "win");
-      assert.equal(all.matches[0].stats, undefined);
+      assert.equal(all.matches[0].aim_utility, undefined);
 
       // Months that are over are kept: a second call only asks again for the current month.
       const periodCalls = () => internal.requests.filter((r) => r.path.startsWith("/api/v2/aim/by-periods")).length;
       const before = periodCalls();
       assert.equal((await call(c, "get_all_matches")).total, 400);
       assert.equal(periodCalls() - before, 1);
+      assert.equal(lineCalls() - linesBefore, 4, "match lines are kept too");
 
       const page = await call(c, "get_all_matches", { from: "2025-05-01", offset: 10, limit: 5, stats: true });
       assert.deepEqual(page.matches.map((m: { game_id: string }) => m.game_id), ["h389", "h388", "h387", "h386", "h385"]);
-      assert.equal(page.matches[0].stats.aimRating, 50);
-      assert.equal(page.matches[0].stats.steam64Id, undefined);
+      assert.equal(page.matches[0].aim_utility.aimRating, 50);
+      assert.equal(page.matches[0].aim_utility.steam64Id, undefined);
+      assert.equal(page.matches[0].steam64Id, undefined);
 
       const faceit = await call(c, "get_all_matches", { from: "2025-05-01", data_sources: ["faceit"], map: "nuke" });
       assert.equal(faceit.total, 100);
