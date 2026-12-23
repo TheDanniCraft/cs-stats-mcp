@@ -8,8 +8,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z, type ZodRawShape } from "zod";
 import { LOGIN_OFF, RANK_INTERVAL, ROUND_ECONOMY, SIDE, UNOFFICIAL_OFF, type Json, type RankRange } from "./internal.js";
-import { placeName } from "./callouts.js";
-import { recapRound, roundList, side } from "./rounds.js";
+import { placeName, pretty } from "./callouts.js";
+import { outline } from "./radar.js";
+import { recapRound, roundList, roundFrames, FRAME_LAYERS, side } from "./rounds.js";
 import { ROUND_GUIDE } from "./guide.js";
 import { LeetifyError, type PlayerId } from "./leetify.js";
 import { COMPUTED_NOTE } from "./stats.js";
@@ -234,6 +235,77 @@ export function registerUnofficialTools(server: McpServer, ctx: ToolContext, h: 
         duration_s: info?.duration_s,
         ...recapRound(data, entry, { player: only, hulls: callouts?.[meta.mapName], nav, radar }),
         how_to_read: ROUND_GUIDE,
+      };
+    },
+  );
+
+  tool(
+    "get_round_frames",
+    "unofficial",
+    {
+      title: "Get a round frame by frame",
+      summary: "The raw 2D replay of one round, frame by frame and uninterpreted, in CS2 world coordinates: every player's position, view direction, health, armor, money, weapon, inventory, bomb/kit, blindness and defusing; every kill with where the victim fell; every shot (position and direction); every grenade's flight; where smokes, flashes, HEs and decoys went off and how long they lasted; the burning area of each molotov over time; the dropped and planted bomb. Up to about 32 samples per second. Pair it with get_map_callouts to name places.",
+      details:
+        `Leetify's data as it is, only converted from the viewer's radar pixels to CS2 world coordinates ("conversion" says how; with Valve's radar data of the map this is exact). Times "t" (and "until") are seconds since the round went live (end of freeze time); negative = freeze time. x/y/z are world coordinates (as getpos shows them; about 2.5 cm per unit; a player runs about 250 units per second with a knife); yaw is the view direction in degrees (0 = +x, 90 = +y). Tables give their column names in "*_columns": players[].frames (one row per sample; ends where the player died), shots, grenades[].frames (the flight from throw to where it went off), bomb.dropped. fires[].frames are [t, [[x, y, z] of every burning patch]]. Shots carry no shooter: the shooter is the player standing at that position at that time. Smoke shapes (voxels) are left out. per_second (default 2; the replay has about 32) thins out everything that moves; a whole round with all layers at 2 per second is about 200 KB (at 32 per second several MB), so for more detail narrow it with from_s/to_s, player (only that player's frames) and include (only some layers). The places: get_map_callouts gives every callout of the map as an outline in the same coordinates. A ready-made story of the round (places, who threw what, trades, damage, plant and defuse timing) is get_round_recap.`,
+      inputSchema: {
+        game_id: gameId,
+        round: z.number().int().min(1).max(60).describe("Round number (1 = first); get_round_recap without round lists them."),
+        player: h.player.describe("Only this player's frames (other layers stay complete). Omit for everyone."),
+        per_second: z.number().min(0.1).max(32).optional().describe("Samples per second for everything that moves (default 2, up to the replay's about 32)."),
+        from_s: z.number().optional().describe("Only from this second of the round on (seconds since it went live; negative = freeze time)."),
+        to_s: z.number().optional().describe("Only up to this second of the round."),
+        include: z.array(z.enum(FRAME_LAYERS)).optional().describe(`Only these layers (default all): ${FRAME_LAYERS.join(", ")}.`),
+      },
+    },
+    async ({ game_id, round, player, per_second, from_s, to_s, include }) => {
+      const id = game_id.trim();
+      const meta = await internal!.viewerMeta(id).catch((e) => {
+        if (e instanceof LeetifyError && (e.status === 404 || e.status === 403)) throw new LeetifyError("Leetify has no 2D replay for this match (it needs the match demo).");
+        throw e;
+      });
+      const entry = (meta.rounds ?? []).find((r: Json) => r.roundNumber === round);
+      if (!entry) throw new LeetifyError(`This match has rounds 1 to ${meta.rounds?.length ?? 0}.`);
+      const [data, callouts, radar] = await Promise.all([internal!.viewerRound(id, round), internal!.callouts(), internal!.radarData(meta.mapName)]);
+      const scale = data.meta?.mapScale ? 1 / data.meta.mapScale : NaN;
+      const nav = radar && Math.abs(radar.scale - scale) <= scale * 0.001 ? null : await internal!.navMesh(meta.mapName);
+      const only = player ? await steam64(player) : undefined;
+      if (only && !data.playerPositions?.[only]) throw new LeetifyError("That player did not play in this round.");
+      return {
+        game_id: id,
+        round,
+        map_name: meta.mapName,
+        ...roundFrames(data, entry, { player: only, hulls: callouts?.[meta.mapName], nav, radar, perSecond: per_second, from: from_s, to: to_s, include }),
+      };
+    },
+  );
+
+  tool(
+    "get_map_callouts",
+    "unofficial",
+    {
+      title: "Get a map's callouts",
+      summary: "Every callout (place name) of a CS2 map as an area in world coordinates: its outline seen from above and its height range, plus the radar's origin and scale. To name the places in get_round_frames yourself.",
+      details:
+        `From CS2's own place volumes in the map files (via the open-source awpy project, not from Leetify) and Valve's radar data of the map. Each callout is one or more convex 3D volumes; "polygon" is the outline of one seen from above as [x, y] corners, z_min/z_max its height range, in the same world coordinates as get_round_frames (as getpos shows them). A position is in a callout when it lies inside the polygon and between z_min and z_max; stacked places (a tunnel under a walkway) differ in height. Positions in no volume are between callouts (CS2 shows the nearest one). "radar": pos_x/pos_y = world position of the radar image's top left corner, scale = world units per radar pixel (pixel x = (x - pos_x) / scale, pixel y = (pos_y - y) / scale).`,
+      inputSchema: {
+        map: z.string().min(1).describe('Map name as Leetify gives it, e.g. "de_nuke" ("nuke" works too).'),
+      },
+    },
+    async ({ map }) => {
+      const all = await internal!.callouts();
+      if (!all) throw new LeetifyError("The callout data could not be loaded (CS2_CALLOUTS_URL is off or unreachable).");
+      const key = map.trim().toLowerCase();
+      const name = all[key] ? key : all[`de_${key}`] ? `de_${key}` : all[`cs_${key}`] ? `cs_${key}` : null;
+      if (!name) throw new LeetifyError(`No callouts for "${map}". Maps: ${Object.keys(all).sort().join(", ")}.`);
+      const radar = await internal!.radarData(name);
+      return {
+        map: name,
+        coordinates: "CS2 world units (as getpos shows them; about 2.5 cm each)",
+        radar: radar ? { pos_x: radar.pos_x, pos_y: radar.pos_y, scale: radar.scale } : null,
+        callouts: all[name].flatMap((h) => {
+          const o = outline(h);
+          return o ? [{ name: pretty(h.name), ...o }] : [];
+        }),
       };
     },
   );

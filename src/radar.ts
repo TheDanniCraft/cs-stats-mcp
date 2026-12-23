@@ -277,3 +277,23 @@ export function lookingToward(vols: Volume[], from: Point, yaw: number, own: str
   }
   return { own: own ? along : 0, places };
 }
+
+/** A callout volume as an outline: its corners seen from above (a convex polygon) and its height range. */
+export function outline(h: Hull): { polygon: [number, number][]; z_min: number; z_max: number } | null {
+  const c = corners(h.planes);
+  if (!c.length) return null;
+  // Convex hull of the corners in x/y (monotone chain).
+  const pts = [...new Map(c.map((p) => [`${Math.round(p[0])},${Math.round(p[1])}`, [Math.round(p[0]), Math.round(p[1])] as [number, number]])).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (ps: [number, number][]) => {
+    const out: [number, number][] = [];
+    for (const p of ps) {
+      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop();
+      out.push(p);
+    }
+    return out.slice(0, -1);
+  };
+  const polygon = pts.length < 3 ? pts : [...half(pts), ...half([...pts].reverse())];
+  const zs = c.map((p) => p[2]);
+  return { polygon, z_min: Math.round(Math.min(...zs)), z_max: Math.round(Math.max(...zs)) };
+}

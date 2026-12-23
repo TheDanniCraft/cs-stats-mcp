@@ -3,7 +3,7 @@
  * where they were looking (as CS2 callouts), their shooting, the kills, the grenades with their
  * thrower, and the bomb.
  */
-import { type Hull, placeName, spotName } from "./callouts.js";
+import { type Hull, placeName, pretty, spotName } from "./callouts.js";
 import type { Json } from "./internal.js";
 import type { NavMesh } from "./navmesh.js";
 import type { RadarData } from "./radar.js";
@@ -763,4 +763,137 @@ function matchProjectile(thrown: Thrown[], g: Json): Thrown | undefined {
     return best;
   }
   return undefined;
+}
+
+/** Everything get_round_frames can return; all by default. */
+export const FRAME_LAYERS = ["players", "deaths", "shots", "grenades", "smokes", "flashes", "hes", "fires", "decoys", "bomb"] as const;
+export type FrameLayer = (typeof FRAME_LAYERS)[number];
+
+export interface FrameOptions extends RecapOptions {
+  /** Samples per second for everything that moves (the round file has about 32). */
+  perSecond?: number;
+  /** Only from / to these seconds since the round went live. */
+  from?: number;
+  to?: number;
+  /** Only these layers. */
+  include?: FrameLayer[];
+}
+
+/**
+ * The raw 2D replay of one round, layer by layer, in CS2 world coordinates (as getpos shows them):
+ * players frame by frame, kills, shots, every grenade's flight, smokes, flashes, HEs, fires, decoys,
+ * and the bomb. Only converted from radar pixels to world coordinates; nothing is interpreted (recapRound does that).
+ */
+export function roundFrames(data: Json, roundMeta: Json | undefined, opts: FrameOptions = {}) {
+  const m = data.meta ?? {};
+  const rate = roundMeta && roundMeta.toTick > roundMeta.fromTick ? (m.tickRate * (m.toTick - m.fromTick)) / (roundMeta.toTick - roundMeta.fromTick) : m.tickRate / 2;
+  const start = m.roundFreezeEndTick ?? 0;
+  const at = (tick: number) => r1((tick - start) / rate);
+  const cal = opts.hulls?.length ? calibrate(opts.hulls, data, opts.nav, opts.radar) : null;
+  const step = Math.max(1, Math.round(rate / Math.min(Math.max(opts.perSecond ?? 2, 0.1), rate)));
+  const want = (l: FrameLayer) => !opts.include?.length || opts.include.includes(l);
+  const inWindow = (t: number) => !((opts.from !== undefined && t < opts.from) || (opts.to !== undefined && t > opts.to));
+  const r = (v: number) => Math.round(v);
+  const world = (p: Pos) => (cal ? worldOf(cal, p) : { x: p[0], y: p[1], z: p[2] });
+  const xyz = (p: Pos | undefined) => {
+    if (!p) return [null, null, null];
+    const w = world(p);
+    return [r(w.x), r(w.y), r(w.z)];
+  };
+  const players: Record<string, Json> = data.playerPositions ?? {};
+  const name = (id: string | null | undefined) => (id ? (players[id]?.name ?? data.deadPlayerPositions?.[id]?.name ?? null) : null);
+  /** The frames of a timeline that fall in the window, every step-th and always the first and last. */
+  const sample = (frames: Json | undefined): [number, Json][] => {
+    const ticks = Object.keys(frames ?? {}).map(num).sort((a, b) => a - b);
+    return ticks
+      .filter((tick, i) => inWindow(at(tick)) && ((tick - ticks[0]) % step === 0 || i === 0 || i === ticks.length - 1))
+      .map((tick) => [tick, frames[tick]]);
+  };
+  const events = <T>(xs: T[], t: (x: T) => number) => xs.filter((x) => inWindow(t(x))).sort((a, b) => t(a) - t(b));
+  const out: Json = {
+    coordinates: cal ? "CS2 world units (as getpos shows them; about 2.5 cm each)" : "radar pixels of Leetify's viewer (no callout data for this map, so no world coordinates)",
+    samples_per_second: r1(rate / step),
+    replay_frames_per_second: r1(rate),
+    conversion: cal ? { from: "radar pixels", radar_origin_x: r1(cal.origin[0]), radar_origin_y: r1(cal.origin[1]), units_per_pixel: Math.round(cal.scale * 1000) / 1000, method: cal.method } : null,
+  };
+
+  if (want("players")) {
+    out.player_columns = ["t", "x", "y", "z", "yaw", "health", "armor", "helmet", "money", "weapon", "inventory", "has_bomb", "has_kit", "blind_s", "defusing"];
+    out.players = Object.entries(players)
+      .filter(([id]) => !opts.player || id === opts.player)
+      .map(([id, p]) => {
+        const first: Json = Object.values(p.frames ?? {})[0] ?? {};
+        return {
+          steam64_id: id,
+          name: p.name ?? null,
+          side: side(first.teamNumber),
+          died: !!data.deadPlayerPositions?.[id],
+          frames: sample(p.frames).map(([tick, f]) => [
+            at(tick), ...xyz(f.position), typeof f.yaw === "number" ? r(f.yaw) : null, f.health ?? null, f.armor ?? null, f.hasHelmet ?? null, f.currentMoney ?? null,
+            f.weapon?.replace(/^weapon_/, "") ?? null, (f.weapons ?? []).map((w: string) => w.replace(/^weapon_/, "")).join(" "), f.hasC4 ?? null, f.hasDefuser ?? null,
+            f.secondsBlindLeft ? r1(f.secondsBlindLeft) : 0, f.isDefusing ?? null,
+          ]),
+        };
+      });
+  }
+  if (want("deaths")) {
+    out.deaths = events(Object.values<Json>(data.playerDeathEvents ?? {}), (e) => at(e.startTick)).map((e) => {
+      const pos: Pos | undefined = (Object.values(data.deadPlayerPositions?.[e.victimSteam64Id]?.frames ?? {})[0] as Json)?.position;
+      return {
+        t: at(e.startTick), victim: e.victimName ?? name(e.victimSteam64Id), victim_steam64_id: e.victimSteam64Id, victim_side: side(e.victimTeamNumber),
+        attacker: e.attackerName ?? null, attacker_steam64_id: e.attackerSteam64Id ?? null, attacker_side: side(e.attackerTeamNumber),
+        assister: e.assisterName ?? null, flash_assist: !!e.assistedFlash, weapon: e.weapon?.replace(/^weapon_/, "") ?? null,
+        headshot: !!e.headshot, wallbang: (e.penetrated ?? 0) > 0, through_smoke: !!e.thruSmoke, no_scope: !!e.noScope, attacker_blind: !!e.attackerBlind,
+        x: xyz(pos)[0], y: xyz(pos)[1], z: xyz(pos)[2],
+      };
+    });
+  }
+  if (want("shots")) {
+    out.shot_columns = ["t", "x", "y", "z", "yaw"];
+    out.shots = Object.entries<Json>(data.shots?.frames ?? {})
+      .filter(([tick]) => inWindow(at(num(tick))))
+      .sort(([a], [b]) => num(a) - num(b))
+      .flatMap(([tick, f]) => (f.shots ?? []).map((s: Json) => [at(num(tick)), ...xyz(s.position), r(s.yaw)]));
+  }
+  if (want("grenades")) {
+    out.grenade_columns = ["t", "x", "y", "z"];
+    out.grenades = events(
+      Object.values<Json>(data.grenadeProjectilePositions ?? {}).map((g) => ({ g, ticks: Object.keys(g.frames ?? {}).map(num).sort((a, b) => a - b) })),
+      ({ ticks }) => at(ticks[0] ?? 0),
+    ).map(({ g }) => ({ type: String(g.grenadeType ?? "").replace(/^weapon_/, ""), side: side(g.teamNumber), frames: sample(g.frames).map(([tick, f]) => [at(tick), ...xyz(f.position)]) }));
+  }
+  const burst = (key: string, layer: FrameLayer) => {
+    if (!want(layer)) return;
+    out[layer] = events(Object.values<Json>(data[key] ?? {}), (g) => at(g.startTick)).map((g) => ({
+      t: at(g.startTick), until: g.endTick !== undefined ? at(g.endTick) : null, side: side(g.teamNumber), x: xyz(g.position)[0], y: xyz(g.position)[1], z: xyz(g.position)[2],
+    }));
+  };
+  burst("detonatedSmokesPositions", "smokes");
+  burst("detonatedFlashbangsPositions", "flashes");
+  burst("detonatedHePositions", "hes");
+  if (want("decoys")) {
+    burst("detonatedDecoyPositions", "decoys");
+    out.decoys_started = events(Object.values<Json>(data.startedDecoyPositions ?? {}), (g) => at(g.startTick ?? 0)).map((g) => ({ t: at(g.startTick ?? 0), side: side(g.teamNumber), x: xyz(g.position)[0], y: xyz(g.position)[1], z: xyz(g.position)[2] }));
+  }
+  if (want("fires")) {
+    out.fires = Object.values<Json>(data.detonatedInfernoPositions ?? {})
+      .map((g) => ({ g, s: sample(g.frames) }))
+      .filter(({ s }) => s.length)
+      .map(({ g, s }) => {
+        const fs = s.map(([tick, f]) => [at(tick), (f.fires ?? []).map((x: Json) => xyz(x.position))]);
+        return { side: side(g.teamNumber), frames: fs };
+      });
+    if (out.fires.length) out.fire_frames = "[t, [[x, y, z] of every burning patch]]";
+  }
+  if (want("bomb")) {
+    out.bomb = {
+      dropped_columns: ["t", "x", "y", "z"],
+      dropped: sample(data.droppedBombPositions?.frames).map(([tick, f]) => [at(tick), ...xyz(f.position)]),
+      planted: sample(data.plantedBombPosition?.frames).map(([tick, f]) => ({
+        t: at(tick), ...(f.position ? { x: xyz(f.position)[0], y: xyz(f.position)[1], z: xyz(f.position)[2] } : {}),
+        seconds_to_explosion: f.secondsToDetonationLeft ?? null, being_defused: f.isBeingDefused ?? null, exploded: f.hasExploded ?? null,
+      })),
+    };
+  }
+  return out;
 }

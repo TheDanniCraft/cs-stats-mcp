@@ -55,7 +55,7 @@ async function callError(client: Client, name: string, args: Record<string, unkn
   return r.content[0].text;
 }
 
-const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_round_recap", "get_match_rating_breakdown", "get_match_duels"];
+const NO_LOGIN = ["get_progress_reports", "get_progress_report", "get_annual_recap", "get_skill_breakdown", "get_match_details", "get_match_clutches", "get_match_opening_duels", "get_rating_trend", "get_highlights", "get_all_time_teammates", "get_premier_leaderboard", "get_player_overview", "get_crosshair", "get_recent_form", "get_seasons", "get_personal_bests", "get_round_recap", "get_round_frames", "get_map_callouts", "get_match_rating_breakdown", "get_match_duels"];
 const LOGIN = [
   "get_filtered_stats", "get_round_situations", "get_map_overview", "get_club", "get_focus_areas", "search_players", "get_account_match_history",
   "get_spray_control", "get_period_comparison", "get_all_matches", "get_rank_progression", "get_premier_season_matches", "get_faceit_season_matches", "get_weapon_stats", "get_map_details", "get_position_stats", "get_pro_flashes", "get_flash_stats", "get_stat_details", "get_match_kill_timeline", "get_match_journal",
@@ -206,6 +206,43 @@ describe("unofficial, no login", () => {
     assert.deepEqual(mine.events.map((e: { event: string }) => e.event), ["damage", "kill", "bomb planted", "bomb exploded"]);
     assert.match(await callError(c, "get_round_recap", { game_id: "g1", round: 5 }), /rounds 1 to 2/);
     assert.match(await callError(c, "get_round_recap", { game_id: "nope" }), /no 2D replay/);
+  });
+
+  test("get_round_frames: raw layers in world coordinates, sampled, filtered", async () => {
+    const c = await connect("on");
+    const all = await call(c, "get_round_frames", { game_id: "g1", round: 1, per_second: 32 });
+    assert.match(all.coordinates, /^CS2 world units/);
+    assert.equal(all.player_columns[0], "t");
+    const me = all.players.find((p: { steam64_id: string }) => p.steam64_id === ME);
+    assert.equal(me.side, "T");
+    const row = Object.fromEntries(all.player_columns.map((k: string, i: number) => [k, me.frames[0][i]]));
+    assert.equal(typeof row.x, "number");
+    assert.equal(row.place, undefined);
+    assert.ok(all.deaths.length >= 1 && all.deaths[0].weapon === "ak47" && typeof all.deaths[0].x === "number");
+    assert.ok(all.shots.length >= 3);
+    assert.ok(all.smokes.length === 1 && all.smokes[0].until > all.smokes[0].t);
+    assert.equal(all.map, undefined);
+    // A smoke's world position lies in the callout get_map_callouts names for it (Ramp, as the recap says).
+    const map = await call(c, "get_map_callouts", { map: "nuke" });
+    assert.equal(map.map, "de_nuke");
+    const inside = (a: { polygon: [number, number][]; z_min: number; z_max: number }, x: number, y: number) => {
+      let n = 0;
+      for (let i = 0, j = a.polygon.length - 1; i < a.polygon.length; j = i++) {
+        const [xi, yi] = a.polygon[i];
+        const [xj, yj] = a.polygon[j];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) n++;
+      }
+      return n % 2 === 1;
+    };
+    assert.ok(map.callouts.some((a: { name: string; polygon: [number, number][]; z_min: number; z_max: number }) => a.name === "Ramp" && inside(a, all.smokes[0].x, all.smokes[0].y)));
+    await assert.rejects(call(c, "get_map_callouts", { map: "de_nowhere" }), /No callouts for "de_nowhere"/);
+    const slow = await call(c, "get_round_frames", { game_id: "g1", round: 1, per_second: 0.1 });
+    const slowMe = slow.players.find((p: { steam64_id: string }) => p.steam64_id === ME);
+    assert.ok(slowMe.frames.length < me.frames.length);
+    const some = await call(c, "get_round_frames", { game_id: "g1", round: 1, include: ["deaths"], from_s: 100 });
+    assert.deepEqual(some.deaths, []);
+    assert.equal(some.players, undefined);
+    await assert.rejects(call(c, "get_round_frames", { game_id: "g1", round: 9 }), /rounds 1 to 2/);
   });
 
   test("get_round_recap without callout data still lists events", async () => {
