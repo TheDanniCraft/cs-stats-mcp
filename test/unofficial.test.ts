@@ -12,6 +12,8 @@ import { CLUB, startFakeInternal, TOKEN, type FakeInternal } from "./fake-intern
 import { ME, OTHER } from "./fixtures.js";
 import { EloStore } from "../src/faceit.js";
 
+const hasSqlite = await import("node:sqlite").then(() => true, () => false);
+
 let api: FakeApi;
 let internal: FakeInternal;
 before(async () => {
@@ -502,7 +504,7 @@ describe("unofficial, with login", () => {
     }
   });
 
-  test("get_faceit_season_matches: stored season starts, level resets, or about a season", async () => {
+  test("get_faceit_season_matches: stored season starts, level resets, or about a season", { skip: !hasSqlite && "node:sqlite needs Node.js 22.13 or newer" }, async () => {
     // FACEIT matches every 2 days, newest about now: level 4, one missing value (null), then a reset (0) 10 days ago and a new level.
     const now = Date.now();
     const day = 24 * 60 * 60_000;
