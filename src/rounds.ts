@@ -802,6 +802,39 @@ export function roundFrames(data: Json, roundMeta: Json | undefined, opts: Frame
   };
   const players: Record<string, Json> = data.playerPositions ?? {};
   const name = (id: string | null | undefined) => (id ? (players[id]?.name ?? data.deadPlayerPositions?.[id]?.name ?? null) : null);
+  const ticksOf = new Map(Object.entries(players).map(([id, p]) => [id, Object.keys(p.frames ?? {}).map(num).sort((a, b) => a - b)]));
+  /** The player's frame at a tick, or the last one before it; undefined once they are dead. */
+  const frameAt = (id: string, tick: number): Json | undefined => {
+    const ts = ticksOf.get(id);
+    if (!ts?.length || tick > ts[ts.length - 1] + 2) return undefined;
+    let lo = 0;
+    let hi = ts.length - 1;
+    if (tick < ts[0]) return players[id].frames[ts[0]];
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ts[mid] <= tick) lo = mid;
+      else hi = mid - 1;
+    }
+    return players[id].frames[ts[lo]];
+  };
+  const units = cal ? cal.scale : 1;
+  /** Hint: the player standing nearest to a position at a tick (of one side if given), with the distance in world units. */
+  const nearest = (p: Pos, tick: number, team?: number): [string | null, number | null] => {
+    let by: string | null = null;
+    let best = Infinity;
+    for (const id of Object.keys(players)) {
+      const f = frameAt(id, tick);
+      if (!f?.position || (team !== undefined && f.teamNumber !== team)) continue;
+      const d = Math.hypot(f.position[0] - p[0], f.position[1] - p[1]);
+      if (d < best) [best, by] = [d, id];
+    }
+    return [name(by), by ? r(best * units) : null];
+  };
+  const thrown = projectiles(data, frameAt, Object.keys(players));
+  const throwerOf = (g: Json) => {
+    const p = matchProjectile(thrown, g);
+    return p?.thrower ? { likely_thrower: name(p.thrower), thrown_at: at(p.startTick) } : { likely_thrower: null };
+  };
   /** The frames of a timeline that fall in the window, every step-th and always the first and last. */
   const sample = (frames: Json | undefined): [number, Json][] => {
     const ticks = Object.keys(frames ?? {}).map(num).sort((a, b) => a - b);
@@ -849,23 +882,28 @@ export function roundFrames(data: Json, roundMeta: Json | undefined, opts: Frame
     });
   }
   if (want("shots")) {
-    out.shot_columns = ["t", "x", "y", "z", "yaw"];
+    out.shot_columns = ["t", "x", "y", "z", "yaw", "likely_shooter", "shooter_distance"];
     out.shots = Object.entries<Json>(data.shots?.frames ?? {})
       .filter(([tick]) => inWindow(at(num(tick))))
       .sort(([a], [b]) => num(a) - num(b))
-      .flatMap(([tick, f]) => (f.shots ?? []).map((s: Json) => [at(num(tick)), ...xyz(s.position), r(s.yaw)]));
+      .flatMap(([tick, f]) => (f.shots ?? []).map((s: Json) => [at(num(tick)), ...xyz(s.position), r(s.yaw), ...nearest(s.position, num(tick))]));
   }
   if (want("grenades")) {
     out.grenade_columns = ["t", "x", "y", "z"];
     out.grenades = events(
       Object.values<Json>(data.grenadeProjectilePositions ?? {}).map((g) => ({ g, ticks: Object.keys(g.frames ?? {}).map(num).sort((a, b) => a - b) })),
       ({ ticks }) => at(ticks[0] ?? 0),
-    ).map(({ g }) => ({ type: String(g.grenadeType ?? "").replace(/^weapon_/, ""), side: side(g.teamNumber), frames: sample(g.frames).map(([tick, f]) => [at(tick), ...xyz(f.position)]) }));
+    ).map(({ g, ticks }) => {
+      const first: Pos | undefined = g.frames?.[ticks[0]]?.position;
+      const [by, dist] = first ? nearest(first, ticks[0], g.teamNumber) : [null, null];
+      return { type: String(g.grenadeType ?? "").replace(/^weapon_/, ""), side: side(g.teamNumber), likely_thrower: by, thrower_distance: dist, frames: sample(g.frames).map(([tick, f]) => [at(tick), ...xyz(f.position)]) };
+    });
   }
   const burst = (key: string, layer: FrameLayer) => {
     if (!want(layer)) return;
     out[layer] = events(Object.values<Json>(data[key] ?? {}), (g) => at(g.startTick)).map((g) => ({
       t: at(g.startTick), until: g.endTick !== undefined ? at(g.endTick) : null, side: side(g.teamNumber), x: xyz(g.position)[0], y: xyz(g.position)[1], z: xyz(g.position)[2],
+      ...throwerOf(g),
     }));
   };
   burst("detonatedSmokesPositions", "smokes");
@@ -881,7 +919,8 @@ export function roundFrames(data: Json, roundMeta: Json | undefined, opts: Frame
       .filter(({ s }) => s.length)
       .map(({ g, s }) => {
         const fs = s.map(([tick, f]) => [at(tick), (f.fires ?? []).map((x: Json) => xyz(x.position))]);
-        return { side: side(g.teamNumber), frames: fs };
+        const t0 = Math.min(...Object.keys(g.frames).map(num));
+        return { side: side(g.teamNumber), ...throwerOf({ teamNumber: g.teamNumber, startTick: t0, position: g.frames[t0].fires?.[0]?.position ?? [0, 0, 0] }), frames: fs };
       });
     if (out.fires.length) out.fire_frames = "[t, [[x, y, z] of every burning patch]]";
   }

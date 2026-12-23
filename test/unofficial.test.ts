@@ -221,6 +221,11 @@ describe("unofficial, no login", () => {
     assert.ok(all.deaths.length >= 1 && all.deaths[0].weapon === "ak47" && typeof all.deaths[0].x === "number");
     assert.ok(all.shots.length >= 3);
     assert.ok(all.smokes.length === 1 && all.smokes[0].until > all.smokes[0].t);
+    // Hints: the shots are Test Player's (as in the recap), the smoke is theirs too.
+    const by = all.shot_columns.indexOf("likely_shooter");
+    assert.ok(all.shots.filter((x: unknown[]) => x[by] === "Test Player").length >= 3);
+    assert.equal(all.smokes[0].likely_thrower, "Test Player");
+    assert.equal(all.grenades[0].likely_thrower, "Test Player");
     assert.equal(all.map, undefined);
     // A smoke's world position lies in the callout get_map_callouts names for it (Ramp, as the recap says).
     const map = await call(c, "get_map_callouts", { map: "nuke" });
